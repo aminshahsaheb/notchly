@@ -1,0 +1,11 @@
+name: Feature request
+description: An idea to make Notchly better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+      description: Describe the problem first, then your idea. Sketches welcome.
+    validations:
+      required: true

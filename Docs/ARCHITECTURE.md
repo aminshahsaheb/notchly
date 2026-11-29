@@ -1,0 +1,40 @@
+# Architecture
+
+Notchly is ~1,800 lines of Swift with no dependencies. This page explains how it fits together and the few decisions that are easy to break.
+
+```
+Sources/Notchly
+├─ App.swift             Entry point, menu-bar item, Defaults (single source of truth for settings)
+├─ NotchController.swift The window: panel, geometry, hover logic, open/close
+├─ NotchView.swift       All SwiftUI: island shape, light, surfaces, dock, clipboard
+├─ Scroller.swift        Custom horizontal scroller (snapping, bounce, wheel, drag, fisheye)
+├─ Services.swift        Clipboard history, media keys, running-app tracker
+├─ Updater.swift         GitHub Releases check, notification, in-place update
+├─ SettingsView.swift    Settings window
+└─ Config.swift          The GitHub repo (set by Scripts/configure.sh)
+```
+
+## How it works
+
+**One transparent panel.** `NotchPanel` is a borderless, non-activating `NSPanel` pinned to the top of the notched screen. It never steals keyboard focus, ignores the mouse while closed (clicks pass through to whatever is underneath) and accepts them while open.
+
+**Event-driven hover.** No polling and no tracking views: a global and a local `mouseMoved` monitor compare the cursor with a few rectangles. Opening/closing goes through one scheduler (`want(_:)`) so a flicker of the cursor can't make it stutter. While closed, the cursor's distance to the notch drives a 0…1 `glow` that lights the notch outline.
+
+**One silhouette.** `IslandShape` is a single animatable `Path` parameterized by `t` (0 = the hardware notch, 1 = fully open): head, S-curved shoulders, body, hanging belly. Because it is one shape, the island reads as the notch growing, not a window appearing. Fill, clip, shadow and the aurora rim light all use the same shape.
+
+**Design system.** `DS` holds the palette. Spacing, radii and springs are shared, so every surface feels related.
+
+**Scroller.** SwiftUI's `ScrollView` can't snap to items, accept vertical swipes on a horizontal row, or work reliably inside a non-key panel. `ScrollEngine` listens to scroll events itself, snaps to the nearest icon with a spring, bounces at the edges and supports click-and-drag.
+
+**Updater.** `GET /releases/latest` → compare `tag_name` with `CFBundleShortVersionString` → notify once per version → on request, download `Notchly.zip`, unzip with `ditto`, and hand off to a small shell script that waits for the app to quit, swaps the bundle and relaunches.
+
+## Decisions that are easy to break
+
+- **Window level.** `isFloatingPanel = true` *resets* the window level, so it must be set **before** `level = .mainMenu + 3`. Otherwise the panel sits under the menu bar: menu text draws over it and clicks in the top strip are swallowed.
+- **First click.** The panel is never active, so `NotchHostingView.acceptsFirstMouse` returns `true`; without it the first click is eaten and buttons seem dead.
+- **Minimum size.** The layout needs at least `Defaults.minWidth × minHeight`; smaller saved sizes are ignored so content can never be cut off.
+- **Closed means invisible.** On a notched Mac nothing is drawn while closed — the hardware notch is already black. Drawing anything extra shows up as a halo.
+
+## Releases
+
+`Scripts/release.sh X.Y.Z` tags the repo; `.github/workflows/release.yml` builds a universal binary, packages `Notchly.zip` (stable name, used by the installer and updater) and a `.dmg`, and publishes it as the latest release.

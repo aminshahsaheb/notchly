@@ -1,0 +1,91 @@
+<div align="center">
+
+<img src="Resources/icon.png" width="112" alt="Notchly">
+
+# Notchly
+
+**The MacBook notch, grown up.**<br>
+A liquid-black island that flows out of the notch — clock, playback, apps and clipboard, one hover away.
+
+[![Latest release](https://img.shields.io/github/v/release/aminshahsaheb/notchly?style=flat-square&color=7c6cff)](https://github.com/aminshahsaheb/notchly/releases/latest)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111?style=flat-square)](#requirements)
+[![Swift](https://img.shields.io/badge/Swift-SwiftUI%20%2B%20AppKit-f05138?style=flat-square)](Docs/ARCHITECTURE.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+
+<img src="Docs/preview.png" width="760" alt="Notchly open on a MacBook notch">
+
+</div>
+
+---
+
+## Install · 10 seconds
+
+Paste into **Terminal**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aminshahsaheb/notchly/main/Scripts/install.sh | bash
+```
+
+Then move your cursor to the notch. That's all — Notchly lives in the menu bar, starts at login and keeps itself up to date.
+
+<details>
+<summary><b>Prefer to download?</b></summary>
+
+1. Open the [latest release](https://github.com/aminshahsaheb/notchly/releases/latest) and download **`Notchly.dmg`**.
+2. Drag **Notchly** into **Applications** and open it.
+3. macOS will say it can't verify the app (Notchly isn't notarized yet). Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. This is needed once.
+
+The Terminal command above avoids this prompt entirely.
+</details>
+
+## Use it
+
+| You do | Notchly does |
+| --- | --- |
+| Move the cursor toward the notch | The notch's outline lights up |
+| Touch the notch | The island grows out of it |
+| Move away | It folds back into the notch |
+| Swipe, scroll or drag the app row | Scrolls with snapping and a soft bounce |
+| Click **Edit** | Icons wiggle — tap **−** to remove, **+** to add |
+| Click **⚙︎** on the island | Settings |
+
+## What's inside
+
+- **Hero clock** with a day-progress ring and playback controls (play/pause, next, previous)
+- **Dock-style app row** — reflections, magnification, running indicators, launch bounce, editable
+- **Clipboard history** — opt-in, kept in memory only, never written to disk
+- **Cursor-aware light** — the black is polished obsidian; a highlight follows your pointer
+- **Settings** — motion style, size, delays, haptics, app order, launch at login
+- Works on any Mac; on notched MacBooks it grows from the real notch, elsewhere from the top-center
+
+## Updates
+
+Notchly checks this repository's [latest release](https://github.com/aminshahsaheb/notchly/releases/latest) a few seconds after launch and then every six hours. When a new version exists you get a notification, a glowing dot on the island's gear and an **Update to x.y.z** item in the menu bar. **Settings → Updates → Update now** downloads it, swaps the app and relaunches — no browser, no dragging.
+
+## Build from source
+
+```bash
+git clone https://github.com/aminshahsaheb/notchly.git
+cd notchly
+bash Scripts/build.sh --launch
+```
+
+Needs macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`). No dependencies. How the code is organized: [`Docs/ARCHITECTURE.md`](Docs/ARCHITECTURE.md).
+
+## Requirements
+
+macOS 14 Sonoma or newer · Apple silicon or Intel.
+
+## Privacy
+
+No analytics, no accounts. The only network request is the version check against this repository's GitHub Releases. Clipboard history is off by default and never leaves memory.
+
+## Contributing
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Found a bug? [Open an issue](https://github.com/aminshahsaheb/notchly/issues/new/choose).
+
+## Credits & disclaimer
+
+Built with SwiftUI and AppKit, in the spirit of Apple's Human Interface Guidelines. Notchly is an independent project and is not affiliated with or endorsed by Apple Inc. Apple, macOS and MacBook are trademarks of Apple Inc.
+
+Released under the [MIT License](LICENSE).

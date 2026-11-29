@@ -1,0 +1,36 @@
+name: Release
+
+# Push a tag like v1.2.0 (Scripts/release.sh does it) → this builds the app and publishes it as the
+# newest GitHub Release. Installed copies of Notchly notice it and offer a one-click update.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from tag
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: "Build (universal: Apple silicon + Intel)"
+        run: bash Scripts/build.sh --universal --version "$VERSION"
+
+      - name: Package (zip + dmg)
+        run: bash Scripts/package.sh "$VERSION"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Notchly.zip
+            dist/Notchly-${{ env.VERSION }}.zip
+            dist/Notchly-${{ env.VERSION }}.dmg
+          generate_release_notes: true
+          make_latest: true

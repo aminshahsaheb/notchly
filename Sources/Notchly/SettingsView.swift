@@ -1,0 +1,155 @@
+import SwiftUI
+import AppKit
+import ServiceManagement
+
+struct SettingsView: View {
+    @AppStorage("openWidth") private var width = Defaults.openWidth
+    @AppStorage("openHeight") private var height = Defaults.openHeight
+    @AppStorage("hoverDelay") private var hover = Defaults.hoverDelay
+    @AppStorage("closeDelay") private var close = Defaults.closeDelay
+    @AppStorage("haptics") private var haptics = Defaults.haptics
+    @AppStorage("motion") private var motion = Defaults.motion
+    @AppStorage("tab") private var tab = Defaults.tab
+    @AppStorage("peek") private var peek = Defaults.peek
+    @AppStorage("clipboard") private var clipboard = Defaults.clipboard
+    @AppStorage("apps") private var apps = Defaults.apps
+    @ObservedObject private var updater = Updater.shared
+    @State private var login = SMAppService.mainApp.status == .enabled
+    private var appIDs: [String] { apps.split(separator: ",").map(String.init) }
+
+    var body: some View {
+        Form {
+            Section("Behavior") {
+                slider("Open delay", $hover, 0...0.6, "s")
+                slider("Close delay", $close, 0.05...1, "s")
+                Toggle("Haptic feedback", isOn: $haptics)
+                Toggle("Notch lights up as you approach", isOn: $peek)
+                Picker("Opens on", selection: $tab) {
+                    ForEach(NotchTab.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+            }
+            Section("Appearance") {
+                Picker("Motion", selection: $motion) {
+                    ForEach(Motion.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                slider("Width", $width, 600...800, "pt")
+                slider("Height", $height, 232...300, "pt")
+            }
+            Section("Apps in the notch") {
+                ForEach(Array(appIDs.enumerated()), id: \.element) { i, id in
+                    HStack(spacing: 10) {
+                        if let u = appURL(id) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: u.path))
+                                .resizable()
+                                .frame(width: 22, height: 22)
+                        }
+                        Text(appName(id))
+                        Spacer()
+                        Button { move(i, -1) } label: { Image(systemName: "chevron.up") }
+                            .buttonStyle(.borderless)
+                            .disabled(i == 0)
+                        Button { move(i, 1) } label: { Image(systemName: "chevron.down") }
+                            .buttonStyle(.borderless)
+                            .disabled(i == appIDs.count - 1)
+                        Button { remove(i) } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                HStack {
+                    Button("Add app…") { addApps() }
+                    Spacer()
+                    Button("Reset list") { apps = Defaults.apps }
+                }
+            }
+            Section("Updates") {
+                LabeledContent("Version") { Text("Notchly \(updater.current)") }
+                updateStatus
+                Toggle("Check automatically", isOn: $updater.autoCheck)
+                HStack {
+                    Button("Check now") { Task { await updater.check(userInitiated: true) } }
+                    Spacer()
+                    Link("Release notes", destination: Config.releasesURL)
+                }
+            }
+            Section("General") {
+                Toggle("Clipboard history (kept in memory only)", isOn: $clipboard)
+                Toggle("Launch at login", isOn: $login)
+                    .onChange(of: login) { _, on in
+                        if on { try? SMAppService.mainApp.register() }
+                        else { try? SMAppService.mainApp.unregister() }
+                    }
+                Button("Reset all settings", role: .destructive) {
+                    Defaults.keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480, height: 780)
+    }
+
+    @ViewBuilder private var updateStatus: some View {
+        switch updater.phase {
+        case .available:
+            HStack {
+                Text("Notchly \(updater.latestVersion ?? "") is available")
+                Spacer()
+                Button("Update now") { Task { await updater.installUpdate() } }
+                    .buttonStyle(.borderedProminent)
+            }
+        case .checking:
+            HStack { ProgressView().controlSize(.small); Text("Checking…") }
+        case .downloading:
+            HStack { ProgressView().controlSize(.small); Text("Downloading update…") }
+        case .upToDate:
+            Label("You're up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed(let message):
+            Text(message).foregroundStyle(.secondary)
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    private func appURL(_ id: String) -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) }
+
+    private func appName(_ id: String) -> String {
+        guard let u = appURL(id) else { return id }
+        return FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    private func move(_ i: Int, _ d: Int) {
+        var a = appIDs
+        let j = i + d
+        guard a.indices.contains(i), a.indices.contains(j) else { return }
+        a.swapAt(i, j)
+        apps = a.joined(separator: ",")
+    }
+
+    private func remove(_ i: Int) {
+        var a = appIDs
+        guard a.indices.contains(i) else { return }
+        a.remove(at: i)
+        apps = a.joined(separator: ",")
+    }
+
+    private func addApps() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.application]
+        p.allowsMultipleSelection = true
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        guard p.runModal() == .OK else { return }
+        let new = p.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }.filter { !appIDs.contains($0) }
+        apps = (appIDs + new).joined(separator: ",")
+    }
+
+    private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ unit: String) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: value, in: range).frame(width: 210)
+                Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0...2))) + unit)
+                    .monospacedDigit()
+                    .frame(width: 62, alignment: .trailing)
+            }
+        }
+    }
+}
