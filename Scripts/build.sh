@@ -20,7 +20,7 @@ done
 APP="build/Notchly.app"
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-echo "▸ Compiling Notchly $VERSION…"
+echo "▸ Compiling Notchly ${VERSION}…"
 compile() {
   swiftc -O -parse-as-library -swift-version 5 -target "$1-apple-macos14.0" Sources/Notchly/*.swift -o "$2"
 }

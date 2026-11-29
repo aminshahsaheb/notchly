@@ -21,7 +21,7 @@ ditto -x -k "$TMP/Notchly.zip" "$TMP"
 DEST="/Applications"
 [ -w "$DEST" ] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }
 
-echo "▸ Installing to $DEST…"
+echo "▸ Installing to ${DEST}…"
 pkill -x Notchly 2>/dev/null || true
 sleep 0.6
 rm -rf "$DEST/Notchly.app"
