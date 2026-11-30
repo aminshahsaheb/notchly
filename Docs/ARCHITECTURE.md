@@ -8,7 +8,8 @@ Sources/Notchly
 ├─ NotchController.swift The window: panel, geometry, hover logic, open/close
 ├─ NotchView.swift       All SwiftUI: island shape, light, surfaces, dock, clipboard
 ├─ Scroller.swift        Custom horizontal scroller (snapping, bounce, wheel, drag, fisheye)
-├─ Services.swift        Clipboard history, media keys, running-app tracker
+├─ Activities.swift      Interactive hero (clock/timer), battery ring, compact "wings"
+├─ Services.swift        Clipboard history, media keys, running apps, battery, timer
 ├─ Updater.swift         GitHub Releases check, notification, in-place update
 ├─ SettingsView.swift    Settings window
 └─ Config.swift          The GitHub repo (set by Scripts/configure.sh)
@@ -23,6 +24,10 @@ Sources/Notchly
 **One silhouette.** `IslandShape` is a single animatable `Path` parameterized by `t` (0 = the hardware notch, 1 = fully open): head, S-curved shoulders, body, hanging belly. Because it is one shape, the island reads as the notch growing, not a window appearing. Fill, clip, shadow and the aurora rim light all use the same shape.
 
 **Design system.** `DS` holds the palette. Spacing, radii and springs are shared, so every surface feels related.
+
+**Live activities (the Dynamic Island's compact state).** `IslandShape` has a second animatable parameter `c`: it grows wings beside the closed notch and merges them back into the head as the island opens, so compact → expanded is one continuous morph. `TimerModel` keeps running while the island is closed; the wings show it, and when it ends the controller opens the island (sound + haptic). Plugging in a charger flashes the wings for a few seconds.
+
+**Swipes.** `NotchController.islandScroll` turns two-finger scrolls on the island into gestures: sideways follows your fingers (`pageDrag`) and commits a page change past a threshold; up closes. Rows that scroll by themselves register their frame in `ScrollEngine.zones`, which the gesture code ignores, so the dock and the island never fight over an event.
 
 **Scroller.** SwiftUI's `ScrollView` can't snap to items, accept vertical swipes on a horizontal row, or work reliably inside a non-key panel. `ScrollEngine` listens to scroll events itself, snaps to the nearest icon with a spring, bounces at the edges and supports click-and-drag.
 

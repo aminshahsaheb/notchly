@@ -24,6 +24,13 @@ final class NotchState: ObservableObject {
     @Published var tab: NotchTab = .home
     /// 0...1: how close the cursor is to the notch. Drives the outline glow while closed.
     @Published var glow: CGFloat = 0
+    /// Pinned: stays open until you unpin it (or launch something).
+    @Published var pinned = false
+    @Published var heroMode: HeroMode = .clock
+    /// A charger was just connected: show the compact "wings" for a few seconds.
+    @Published var chargingFlash = false
+    /// Live horizontal offset while swiping between pages with two fingers.
+    @Published var pageDrag: CGFloat = 0
     var requestClose: () -> Void = {}
 }
 
@@ -53,6 +60,11 @@ final class NotchController {
     private var screen: NSScreen?
     private var pending: Task<Void, Never>?
     private var target: Bool?
+    private enum Axis { case horizontal, vertical }
+    private var gestureAxis: Axis?
+    private var gestureAccum: CGFloat = 0
+    private var swallowMomentum = false
+    private var lastHandledScroll = Date.distantPast
 
     // MARK: Preferences (read live, so Settings apply instantly)
     private func pref(_ key: String, _ fallback: Double) -> Double {
@@ -94,6 +106,13 @@ final class NotchController {
             MainActor.assumeIsolated { self?.mouseMoved() }
             return event
         }
+        // Two-finger swipes on the island: sideways switches pages, up closes it (see islandScroll).
+        _ = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            let consumed = MainActor.assumeIsolated { self?.islandScroll(event) ?? false }
+            return consumed ? nil : event
+        }
+        TimerModel.shared.onFinish = { [weak self] in self?.timerFinished() }
+        BatteryModel.shared.onPlugIn = { [weak self] in self?.flashCharging() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.set(false); self?.layout() }
@@ -134,8 +153,15 @@ final class NotchController {
     // The +4 on height lets the cursor pinned at the very top edge still count as inside.
     private var hotRect: NSRect {
         guard let s = screen else { return .zero }
-        let w = state.notch.width + 16, h = state.notch.height
+        // While a live activity shows wings beside the notch, hovering them opens the island too.
+        let extra: CGFloat = compactActive ? 2 * Metrics.wing : 0
+        let w = state.notch.width + 16 + extra, h = state.notch.height
         return NSRect(x: s.frame.midX - w / 2, y: s.frame.maxY - h, width: w, height: h + 4)
+    }
+
+    private var compactActive: Bool {
+        let t = TimerModel.shared
+        return t.isActive || t.phase == .finished || state.chargingFlash
     }
 
     /// Open state = the head (beside the camera) plus the body below it, not the empty menu-bar corners.
@@ -153,7 +179,7 @@ final class NotchController {
     private func mouseMoved() {
         let p = NSEvent.mouseLocation
         if state.isOpen {
-            want(insideOpen(p) ? nil : false)
+            want(state.pinned || insideOpen(p) ? nil : false)
             if let s = screen {
                 let z = openSize
                 let pt = CGPoint(x: p.x - (s.frame.midX - z.width / 2), y: s.frame.maxY - p.y)
@@ -198,6 +224,7 @@ final class NotchController {
         guard state.isOpen != open else { return }
         if open {
             state.tab = NotchTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .home
+            state.heroMode = TimerModel.shared.isActive ? .timer : .clock
             let wantsHaptics = (UserDefaults.standard.object(forKey: "haptics") as? Bool) ?? Defaults.haptics
             if wantsHaptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -205,7 +232,97 @@ final class NotchController {
         }
         panel.ignoresMouseEvents = !open
         sheen.point = CGPoint(x: -999, y: -999)
-        if !open { state.glow = 0 }
+        if !open {
+            state.glow = 0
+            state.pinned = false
+            state.pageDrag = 0
+        }
         state.isOpen = open
+    }
+
+    // MARK: Live activities (the Dynamic Island behaviours)
+
+    private func timerFinished() {
+        NSSound(named: "Glass")?.play()
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        set(true)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self else { return }
+            TimerModel.shared.acknowledge()
+            if !self.insideOpen(NSEvent.mouseLocation) && !self.state.pinned { self.set(false) }
+        }
+    }
+
+    private func flashCharging() {
+        guard !state.isOpen else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        state.chargingFlash = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            self?.state.chargingFlash = false
+        }
+    }
+
+    // MARK: Two-finger swipes on the island
+
+    /// Sideways follows your fingers and switches page past a threshold; swiping up closes the island.
+    /// Rows that scroll by themselves (the app dock) keep their own scrolling.
+    private func islandScroll(_ e: NSEvent) -> Bool {
+        guard state.isOpen, e.hasPreciseScrollingDeltas else { return false }
+
+        if !e.momentumPhase.isEmpty {                       // the inertia tail of a swipe we handled
+            let mine = swallowMomentum && Date().timeIntervalSince(lastHandledScroll) < 1.5
+            if e.momentumPhase == .ended || e.momentumPhase == .cancelled { swallowMomentum = false }
+            return mine
+        }
+        if let contentView = e.window?.contentView {
+            let p = e.locationInWindow
+            let point = CGPoint(x: p.x, y: contentView.bounds.height - p.y)
+            if ScrollEngine.zones.values.contains(where: { $0.contains(point) }) { return false }
+        }
+
+        if gestureAxis == nil || e.phase == .began {
+            gestureAxis = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? .horizontal : .vertical
+            gestureAccum = 0
+        }
+        guard let axis = gestureAxis else { return false }
+        lastHandledScroll = Date()
+
+        switch axis {
+        case .horizontal:
+            gestureAccum += e.scrollingDeltaX
+            state.pageDrag = max(-140, min(140, gestureAccum))
+        case .vertical:
+            gestureAccum += -e.scrollingDeltaY              // swiping up is positive
+            if gestureAccum > 70 {
+                gestureAxis = nil
+                swallowMomentum = true
+                set(false)
+                return true
+            }
+        }
+        if e.phase == .ended || e.phase == .cancelled {
+            if axis == .horizontal { commitPageSwipe() }
+            gestureAxis = nil
+            swallowMomentum = true
+        }
+        return true
+    }
+
+    private func commitPageSwipe() {
+        let tabs = NotchTab.allCases
+        var target = state.tab
+        if abs(state.pageDrag) > 60, let i = tabs.firstIndex(of: state.tab) {
+            let next = state.pageDrag < 0 ? i + 1 : i - 1      // fingers moving left → next page
+            if tabs.indices.contains(next) { target = tabs[next] }
+        }
+        if target != state.tab {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        withAnimation(.spring(duration: 0.4, bounce: 0.25)) {
+            state.tab = target
+            state.pageDrag = 0
+        }
     }
 }

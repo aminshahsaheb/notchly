@@ -43,19 +43,22 @@ enum Motion: String, CaseIterable, Identifiable {
 
 /// One continuous black body that GROWS out of the notch: the head keeps the notch's width, smooth
 /// S-curved shoulders flare into the wide body, and the belly hangs slightly like a drop.
-/// t = 0 is exactly the notch, t = 1 is fully open.
+/// t = 0 is exactly the notch, t = 1 is fully open. c grows "wings" beside the closed notch (the compact
+/// live-activity state); they merge into the head as the island opens.
 struct IslandShape: Shape {
     var t: CGFloat
+    var c: CGFloat
     let notchW: CGFloat
     let notchH: CGFloat
     let headW: CGFloat
     let bodyW: CGFloat
     let height: CGFloat
     let sag: CGFloat
+    let wing: CGFloat
 
-    var animatableData: CGFloat {
-        get { t }
-        set { t = newValue }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(t, c) }
+        set { t = newValue.first; c = newValue.second }
     }
 
     // Left open on purpose (it never returns along the top edge), so stroking it lights only the
@@ -63,15 +66,17 @@ struct IslandShape: Shape {
     func path(in r: CGRect) -> Path {
         let k = max(0, t)
         let kc = min(k, 1)
+        let cc = max(0, min(c, 1.2)) * (1 - kc)
+        let nw = notchW + 2 * wing * cc
         let cx = r.midX
         let top = r.minY
-        let hw = notchW + (headW - notchW) * k
-        let bw = notchW + (bodyW - notchW) * k
+        let hw = nw + (headW - nw) * k
+        let bw = nw + (bodyW - nw) * k
         let h = notchH + (height - sag - notchH) * k
         let belly = sag * kc
-        let ear = 10 * kc
-        let br = 8 + 30 * kc
-        let yA = notchH - 10
+        let ear = 10 * kc + 6 * cc
+        let br = 8 + 4 * cc + 30 * kc
+        let yA = min(notchH - 10, h - br - 1)
         let yB = min(yA + 42 * k, h - br)
         let s = (yB - yA) * 0.62
 
@@ -327,8 +332,14 @@ struct ChipButton: View {
 
 // MARK: Root
 
+enum Metrics {
+    /// Width of each "wing" the notch grows beside itself while a live activity is running.
+    static let wing: CGFloat = 66
+}
+
 struct NotchRoot: View {
     @EnvironmentObject var state: NotchState
+    @ObservedObject private var timer = TimerModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("openWidth") private var storedWidth = Defaults.openWidth
     @AppStorage("openHeight") private var storedHeight = Defaults.openHeight
@@ -340,13 +351,16 @@ struct NotchRoot: View {
 
     var body: some View {
         let open = state.isOpen
-        let island = IslandShape(t: open ? 1 : 0,
+        // Compact state (like the Dynamic Island): while a live activity runs, the closed notch grows wings.
+        let compact = !open && (timer.isActive || timer.phase == .finished || state.chargingFlash)
+        let island = IslandShape(t: open ? 1 : 0, c: compact ? 1 : 0,
                                  notchW: state.notch.width, notchH: state.notch.height,
                                  headW: state.notch.width + 176, bodyW: openWidth,
-                                 height: openHeight, sag: 12)
-        let lit: CGFloat = open ? 1 : state.glow
-        // Closed on a notched Mac: draw NOTHING, the hardware notch is already black.
-        let visible: CGFloat = open ? 1 : (state.hasNotch ? 0 : state.glow)
+                                 height: openHeight, sag: 12, wing: Metrics.wing)
+        let drawn: CGFloat = (open || compact) ? 1 : state.glow
+        let strength: CGFloat = open ? 1 : (compact ? max(state.glow, 0.4) : state.glow)
+        // Closed on a notched Mac with nothing going on: draw NOTHING, the hardware notch is already black.
+        let visible: CGFloat = (open || compact) ? 1 : (state.hasNotch ? 0 : state.glow)
 
         ZStack(alignment: .top) {
             ZStack(alignment: .top) {
@@ -357,6 +371,12 @@ struct NotchRoot: View {
                                center: UnitPoint(x: 0.5, y: 0.85), startRadius: 0, endRadius: 330)
                     .mask(LinearGradient(colors: [Color.clear, Color.white],
                                          startPoint: UnitPoint(x: 0.5, y: 0.25), endPoint: UnitPoint(x: 0.5, y: 0.7)))
+                if compact {
+                    CompactWings()
+                        .frame(width: state.notch.width + 2 * Metrics.wing, height: state.notch.height)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .transition(.opacity)
+                }
                 if open {
                     AuroraGlow()
                         .frame(width: openWidth, height: 130)
@@ -364,6 +384,7 @@ struct NotchRoot: View {
                         .transition(.opacity)
                     Sheen()
                         .frame(width: openWidth, height: openHeight)
+                    // Pages follow your fingers while you swipe sideways.
                     ZStack {
                         Group {
                             switch state.tab {
@@ -374,6 +395,8 @@ struct NotchRoot: View {
                         .id(state.tab)
                         .transition(.blurScale)
                     }
+                    .offset(x: state.pageDrag * 0.5)
+                    .opacity(1 - Double(min(abs(state.pageDrag), 160)) / 360)
                     .transition(.opacity.animation(.easeOut(duration: 0.12)))
                     HeadBar()
                         .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.1)))
@@ -389,20 +412,22 @@ struct NotchRoot: View {
             .shadow(color: .black.opacity(open ? 0.40 : 0), radius: 4, y: 2)     // tight contact shadow
             .opacity(visible)
 
-            if open || state.glow > 0 {
-                RimLight(shape: island, drawn: lit, strength: lit)
+            if open || compact || state.glow > 0 {
+                RimLight(shape: island, drawn: drawn, strength: strength)
                     .frame(width: openWidth, height: openHeight, alignment: .top)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // Order matters: the nearer modifier wins when both values change together (compact → open).
         .animation(open ? motion.open(reduced: reduceMotion) : motion.close(reduced: reduceMotion), value: open)
+        .animation(.spring(duration: 0.5, bounce: 0.28), value: compact)
         .animation(.easeOut(duration: 0.18), value: state.glow)
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
 }
 
-/// Tab icons left of the camera, settings right of it; the selection capsule glides between tabs.
+/// Tabs left of the camera; pin and settings right of it. The selection capsule glides between tabs.
 struct HeadBar: View {
     @EnvironmentObject var state: NotchState
     @ObservedObject private var updater = Updater.shared
@@ -436,6 +461,29 @@ struct HeadBar: View {
                 .accessibilityLabel(t.title)
             }
             Spacer(minLength: state.notch.width + 8)
+
+            // Pin: keep the island open (it also stops closing when the cursor leaves).
+            Button {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                withAnimation(.spring(duration: 0.35, bounce: 0.3)) { state.pinned.toggle() }
+            } label: {
+                Image(systemName: state.pinned ? "pin.fill" : "pin")
+                    .font(.system(size: 12, weight: .semibold))
+                    .rotationEffect(.degrees(state.pinned ? 0 : 35))
+                    .frame(width: 34, height: 24)
+                    .foregroundStyle(state.pinned ? Color.white : Color.white.opacity(0.45))
+                    .background {
+                        if state.pinned {
+                            Capsule()
+                                .fill(Color.white.opacity(0.18))
+                                .shadow(color: DS.violet.opacity(0.5), radius: 6)
+                        }
+                    }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(HoverPressStyle(hoverScale: 1.08))
+            .accessibilityLabel(state.pinned ? "Unpin" : "Keep open")
+
             Button { state.requestClose(); SettingsWindow.show() } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 13, weight: .semibold))
@@ -494,11 +542,6 @@ struct TopTier: View {
 
     var body: some View {
         TimelineView(.everyMinute) { ctx in
-            let time = ctx.date.formatted(date: .omitted, time: .shortened)
-            let cal = Calendar.current
-            let minutes = cal.component(.hour, from: ctx.date) * 60 + cal.component(.minute, from: ctx.date)
-            let day = CGFloat(minutes) / 1440
-
             HStack(spacing: 0) {
                 VStack(spacing: 8) {
                     HStack(spacing: 6) {
@@ -513,63 +556,22 @@ struct TopTier: View {
                 .slide(shown, from: 70, delay: 0.22)
                 .parallax(3)
 
-                VStack(spacing: 3) {
-                    Text(time)
-                        .font(.system(size: 48, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .foregroundStyle(LinearGradient(colors: [Color.white, Color.white.opacity(0.68)],
-                                                        startPoint: .top, endPoint: .bottom))
-                        .shadow(color: DS.blue.opacity(0.40), radius: 12)
-                        .contentTransition(.numericText())
-                        .animation(.smooth, value: time)
-                    Text(ctx.date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .background {
-                    RadialGradient(colors: [DS.blue.opacity(0.20), Color.clear],
-                                   center: .center, startRadius: 0, endRadius: 120)
-                        .frame(width: 250, height: 130)
-                }
-                .dropIn(shown, delay: 0.12)
-                .parallax(6)
+                HeroView(date: ctx.date)
+                    .frame(maxWidth: .infinity)
+                    .background {
+                        RadialGradient(colors: [DS.blue.opacity(0.20), Color.clear],
+                                       center: .center, startRadius: 0, endRadius: 120)
+                            .frame(width: 250, height: 130)
+                    }
+                    .dropIn(shown, delay: 0.12)
+                    .parallax(6)
 
-                VStack(spacing: 8) {
-                    DayRing(day: day, shown: shown)
-                    ZoneLabel("TODAY")
-                }
-                .frame(width: 150)
-                .slide(shown, from: -70, delay: 0.22)
-                .parallax(3)
+                BatteryRing(shown: shown)
+                    .frame(width: 150)
+                    .slide(shown, from: -70, delay: 0.22)
+                    .parallax(3)
             }
         }
-    }
-}
-
-/// How much of the day has passed, as a ring that draws itself.
-struct DayRing: View {
-    let day: CGFloat
-    let shown: Bool
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(Color.white.opacity(0.10), lineWidth: 5)
-            Circle()
-                .trim(from: 0, to: shown ? max(0.02, day) : 0)
-                .stroke(AngularGradient(colors: [DS.blue, DS.violet, DS.rose], center: .center,
-                                        startAngle: .degrees(0), endAngle: .degrees(max(40, 360 * Double(day)))),
-                        style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .shadow(color: DS.violet.opacity(0.6), radius: 5)
-                .animation(.spring(duration: 1.0, bounce: 0.1).delay(0.5), value: shown)
-            Text("\(Int((day * 100).rounded()))%")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-        }
-        .frame(width: 62, height: 62)
     }
 }
 

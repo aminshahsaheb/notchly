@@ -10,6 +10,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Lint shell scripts
+        run: |
+          # bash reads a variable name up to the first non-ASCII byte: "$VAR…" breaks under set -u.
+          if grep -nE '\$[A-Za-z_][A-Za-z0-9_]*[^ -~]' Scripts/*.sh; then
+            echo "Wrap the variable in braces: \${VAR}"; exit 1
+          fi
       - name: Build (universal)
         run: bash Scripts/build.sh --universal
       - name: Package

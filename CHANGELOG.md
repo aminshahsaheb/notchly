@@ -2,6 +2,17 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.1.0]
+
+Inspired by the Dynamic Island's interaction grammar.
+
+- **Live activities:** a running timer or a charger plug-in grows compact wings beside the closed notch; the island opens by itself when a timer ends (sound + haptic)
+- The hero is interactive: tap the time → timer (1 / 5 / 10 / 25 min, pause, cancel), tap the date → Calendar
+- The unclear day-progress percentage is replaced by a **battery ring** (green + bolt while charging, rose when low; tap → Battery settings)
+- **Pin** button keeps the island open
+- Two-finger swipes: sideways switches pages and follows your fingers, up folds the island away
+- Fix: the dock's scroll never fights island-level swipes
+
 ## [1.0.0]
 
 First public release.

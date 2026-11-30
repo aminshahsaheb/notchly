@@ -48,10 +48,17 @@ The Terminal command above avoids this prompt entirely.
 | Swipe, scroll or drag the app row | Scrolls with snapping and a soft bounce |
 | Click **Edit** | Icons wiggle — tap **−** to remove, **+** to add |
 | Click **⚙︎** on the island | Settings |
+| Tap the **time** | Opens the timer: pick a duration and it keeps running in the notch's wings |
+| Tap the **date** | Opens Calendar |
+| Tap the **battery ring** | Opens Battery settings |
+| Click **📌** | Keeps the island open until you unpin it |
+| Swipe two fingers sideways | Switches page, following your fingers |
+| Swipe two fingers up | Folds the island away |
 
 ## What's inside
 
-- **Hero clock** with a day-progress ring and playback controls (play/pause, next, previous)
+- **A hero clock that does things** — tap the time for a timer, the date for Calendar; plus a battery ring and playback controls
+- **Live activities** — a running timer or a charger plug-in grows compact "wings" beside the closed notch, like the Dynamic Island, and the island opens by itself when the timer ends
 - **Dock-style app row** — reflections, magnification, running indicators, launch bounce, editable
 - **Clipboard history** — opt-in, kept in memory only, never written to disk
 - **Cursor-aware light** — the black is polished obsidian; a highlight follows your pointer

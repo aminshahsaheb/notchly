@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 
 /// In-memory clipboard history (never written to disk). Skips items marked concealed/transient
 /// (password managers). Polls only the cheap integer changeCount.
@@ -76,5 +77,134 @@ final class RunningApps: ObservableObject {
 
     private func refresh() {
         ids = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+    }
+}
+
+/// Battery level and charging state (polled every 2s: cheap, and it makes the plug-in alert instant).
+@MainActor
+final class BatteryModel: ObservableObject {
+    static let shared = BatteryModel()
+    @Published private(set) var percent = 100
+    @Published private(set) var isCharging = false
+    @Published private(set) var isPluggedIn = false
+    @Published private(set) var hasBattery = false
+    /// Called once when a charger is connected.
+    var onPlugIn: (() -> Void)?
+    private var readOnce = false
+    private var timer: Timer?
+
+    private init() {
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    func refresh() {
+        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else { return }
+        for source in list {
+            guard let info = IOPSGetPowerSourceDescription(blob, source)?.takeUnretainedValue() as? [String: Any],
+                  let capacity = info[kIOPSCurrentCapacityKey] as? Int,
+                  let maxCapacity = info[kIOPSMaxCapacityKey] as? Int, maxCapacity > 0 else { continue }
+            let newPercent = Int((Double(capacity) / Double(maxCapacity) * 100).rounded())
+            let plugged = (info[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+            let charging = (info[kIOPSIsChargingKey] as? Bool) ?? false
+            if !hasBattery { hasBattery = true }
+            if percent != newPercent { percent = newPercent }
+            if isCharging != charging { isCharging = charging }
+            if isPluggedIn != plugged {
+                isPluggedIn = plugged
+                if plugged && readOnce { onPlugIn?() }
+            }
+            readOnce = true
+            return
+        }
+    }
+}
+
+/// A countdown timer that outlives the island: it keeps running (and shows in the notch's "wings")
+/// while the island is closed.
+@MainActor
+final class TimerModel: ObservableObject {
+    static let shared = TimerModel()
+    enum Phase: String { case idle, running, paused, finished }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var seconds = 0
+    @Published private(set) var remainingFraction: Double = 0
+    var onFinish: (() -> Void)?
+
+    private var total: TimeInterval = 0
+    private var endDate: Date?
+    private var pausedRemaining: TimeInterval = 0
+    private var ticker: Timer?
+
+    var isActive: Bool { phase == .running || phase == .paused }
+    var clockString: String { String(format: "%d:%02d", seconds / 60, seconds % 60) }
+
+    func start(minutes: Int) {
+        total = TimeInterval(minutes * 60)
+        endDate = Date().addingTimeInterval(total)
+        seconds = minutes * 60
+        remainingFraction = 1
+        phase = .running
+        startTicker()
+    }
+
+    func pause() {
+        guard phase == .running, let end = endDate else { return }
+        pausedRemaining = max(0, end.timeIntervalSinceNow)
+        ticker?.invalidate()
+        ticker = nil
+        update(remaining: pausedRemaining)
+        phase = .paused
+    }
+
+    func resume() {
+        guard phase == .paused else { return }
+        endDate = Date().addingTimeInterval(pausedRemaining)
+        phase = .running
+        startTicker()
+    }
+
+    func cancel() {
+        ticker?.invalidate()
+        ticker = nil
+        endDate = nil
+        seconds = 0
+        remainingFraction = 0
+        phase = .idle
+    }
+
+    /// Dismiss the "time's up" state.
+    func acknowledge() {
+        if phase == .finished { cancel() }
+    }
+
+    private func startTicker() {
+        ticker?.invalidate()
+        ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    private func tick() {
+        guard phase == .running, let end = endDate else { return }
+        let remaining = max(0, end.timeIntervalSinceNow)
+        update(remaining: remaining)
+        if remaining <= 0 {
+            ticker?.invalidate()
+            ticker = nil
+            phase = .finished
+            onFinish?()
+        }
+    }
+
+    private func update(remaining: TimeInterval) {
+        let s = Int(remaining.rounded(.up))
+        if s != seconds { seconds = s }
+        let f = total > 0 ? remaining / total : 0
+        if abs(f - remainingFraction) > 0.002 { remainingFraction = f }
     }
 }

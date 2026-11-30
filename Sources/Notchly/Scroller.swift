@@ -7,11 +7,13 @@ import AppKit
 @MainActor
 final class ScrollEngine: ObservableObject {
     @Published var offset: CGFloat = 0
-    @Published var contentW: CGFloat = 0
-    @Published var viewW: CGFloat = 0
+    @Published var contentW: CGFloat = 0 { didSet { syncZone() } }
+    @Published var viewW: CGFloat = 0 { didSet { syncZone() } }
     @Published var centered = false
     @Published var pitch: CGFloat = 0
-    var frame: CGRect = .zero          // in the window's top-left coordinate space
+    var frame: CGRect = .zero { didSet { syncZone() } }   // in the window's top-left coordinate space
+    /// Frames of every row that can currently scroll; island-level swipes ignore them.
+    static var zones: [ObjectIdentifier: CGRect] = [:]
     var hovering = false
     var dragMoved = false              // true while/just after a drag, so a drag never launches an app
     private var monitor: Any?
@@ -33,6 +35,11 @@ final class ScrollEngine: ObservableObject {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         settleTask?.cancel()
+        ScrollEngine.zones[ObjectIdentifier(self)] = nil
+    }
+
+    private func syncZone() {
+        ScrollEngine.zones[ObjectIdentifier(self)] = maxOffset > 0 ? frame : nil
     }
 
     /// Nearest icon boundary (or the very end), within the scrollable range.
