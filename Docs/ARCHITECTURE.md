@@ -8,7 +8,8 @@ Sources/Notchly
 ├─ NotchController.swift The window: panel, geometry, hover logic, open/close
 ├─ NotchView.swift       All SwiftUI: island shape, light, surfaces, dock, clipboard
 ├─ Scroller.swift        Custom horizontal scroller (snapping, bounce, wheel, drag, fisheye)
-├─ Activities.swift      Interactive hero (clock/timer), battery ring, compact "wings"
+├─ Activities.swift      Compact "wings", now-playing hero, idle clock, timer page
+├─ NowPlaying.swift      Music / Spotify: metadata, artwork, position, commands
 ├─ Services.swift        Clipboard history, media keys, running apps, battery, timer
 ├─ Updater.swift         GitHub Releases check, notification, in-place update
 ├─ SettingsView.swift    Settings window
@@ -32,6 +33,12 @@ Sources/Notchly
 **Scroller.** SwiftUI's `ScrollView` can't snap to items, accept vertical swipes on a horizontal row, or work reliably inside a non-key panel. `ScrollEngine` listens to scroll events itself, snaps to the nearest icon with a spring, bounces at the edges and supports click-and-drag.
 
 **Updater.** `GET /releases/latest` → compare `tag_name` with `CFBundleShortVersionString` → notify once per version → on request, download `Notchly.zip`, unzip with `ditto`, and hand off to a small shell script that waits for the app to quit, swaps the bundle and relaunches.
+
+**Glass and the black notch.** The hardware notch is black, so a glass island needs a seamless join. `NotchRoot` stacks pure black, then (fading in with the island's height) a real behind-window blur (`VisualEffect`), a contrast scrim and `InkFade`: black under the notch that dissolves through an eased gradient into the glass, plus a soft elliptical drop of ink under the camera. There is no edge where the black ends; it just thins out. While closed (and in the compact wings) the island is pure black.
+
+**Morph.** Width and height progress are separate animated values (`IslandShape.w`, `.t`) with separate springs, so opening stretches sideways first and then drops, like the Dynamic Island. The bottom corners are superellipses (continuous corners).
+
+**Now playing.** Music and Spotify broadcast distributed notifications on every change (no permission needed): title, artist, album, state, duration. Artwork, the playback position (polled only while the island is open) and the transport commands use `osascript`, off the main thread; if Automation is declined, commands fall back to the media keys.
 
 ## Decisions that are easy to break
 

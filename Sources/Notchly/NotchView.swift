@@ -2,10 +2,22 @@ import SwiftUI
 import AppKit
 
 enum NotchTab: String, CaseIterable, Identifiable {
-    case home, clipboard
+    case home, timer, clipboard
     var id: String { rawValue }
-    var title: String { self == .home ? "Home" : "Clipboard" }
-    var symbol: String { self == .home ? "house.fill" : "doc.on.clipboard.fill" }
+    var title: String {
+        switch self {
+        case .home: return "Home"
+        case .timer: return "Timer"
+        case .clipboard: return "Clipboard"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .home: return "house.fill"
+        case .timer: return "timer"
+        case .clipboard: return "doc.on.clipboard.fill"
+        }
+    }
 }
 
 /// One palette (an aurora: analogous hues) shared by the rim light, the glow and the accents.
@@ -13,6 +25,14 @@ enum DS {
     static let blue = Color(red: 0.36, green: 0.56, blue: 1.00)
     static let violet = Color(red: 0.62, green: 0.46, blue: 1.00)
     static let rose = Color(red: 1.00, green: 0.46, blue: 0.66)
+    /// Activity accents, like iOS: timers are amber, charging is green.
+    static let amber = Color(red: 1.00, green: 0.62, blue: 0.04)
+    static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
+
+    enum Springs {
+        /// Pressing the island's surface.
+        static let press = Animation.spring(response: 0.25, dampingFraction: 0.6)
+    }
 }
 
 /// Opening has a little overshoot (alive); closing is tighter (decisive). Reduce Motion gets plain fades.
@@ -20,6 +40,32 @@ enum Motion: String, CaseIterable, Identifiable {
     case smooth, snappy, bouncy
     var id: String { rawValue }
     var title: String { self == .bouncy ? "Playful" : rawValue.capitalized }
+
+    /// Width and height get their own springs. Opening, the width leads and the height follows a hair
+    /// later, so the island stretches sideways first and then drops: the Dynamic Island's squash-and-stretch.
+    func width(opening: Bool, reduced: Bool) -> Animation {
+        if reduced { return opening ? .easeOut(duration: 0.2) : .easeIn(duration: 0.15) }
+        switch (self, opening) {
+        case (.smooth, true): return .spring(response: 0.42, dampingFraction: 0.74)
+        case (.smooth, false): return .spring(response: 0.36, dampingFraction: 0.92)
+        case (.snappy, true): return .spring(response: 0.30, dampingFraction: 0.82)
+        case (.snappy, false): return .spring(response: 0.26, dampingFraction: 0.95)
+        case (.bouncy, true): return .spring(response: 0.46, dampingFraction: 0.58)
+        case (.bouncy, false): return .spring(response: 0.40, dampingFraction: 0.78)
+        }
+    }
+
+    func height(opening: Bool, reduced: Bool) -> Animation {
+        if reduced { return opening ? .easeOut(duration: 0.2) : .easeIn(duration: 0.15) }
+        switch (self, opening) {
+        case (.smooth, true): return .spring(response: 0.52, dampingFraction: 0.78).delay(0.04)
+        case (.smooth, false): return .spring(response: 0.34, dampingFraction: 0.92)
+        case (.snappy, true): return .spring(response: 0.36, dampingFraction: 0.84).delay(0.03)
+        case (.snappy, false): return .spring(response: 0.26, dampingFraction: 0.95)
+        case (.bouncy, true): return .spring(response: 0.56, dampingFraction: 0.62).delay(0.05)
+        case (.bouncy, false): return .spring(response: 0.38, dampingFraction: 0.8)
+        }
+    }
 
     func open(reduced: Bool) -> Animation {
         if reduced { return .easeOut(duration: 0.2) }
@@ -43,9 +89,12 @@ enum Motion: String, CaseIterable, Identifiable {
 
 /// One continuous black body that GROWS out of the notch: the head keeps the notch's width, smooth
 /// S-curved shoulders flare into the wide body, and the belly hangs slightly like a drop.
-/// t = 0 is exactly the notch, t = 1 is fully open. c grows "wings" beside the closed notch (the compact
-/// live-activity state); they merge into the head as the island opens.
+/// w and t are the width and height progress (0 = the hardware notch, 1 = fully open); they are animated
+/// separately so the island can stretch before it drops. c grows "wings" beside the closed notch (the
+/// compact live-activity state); they merge into the head as the island opens.
+/// The bottom corners are superellipses, Apple's "continuous" corners, not plain circular arcs.
 struct IslandShape: Shape {
+    var w: CGFloat
     var t: CGFloat
     var c: CGFloat
     let notchW: CGFloat
@@ -56,28 +105,52 @@ struct IslandShape: Shape {
     let sag: CGFloat
     let wing: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { .init(t, c) }
-        set { t = newValue.first; c = newValue.second }
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { .init(.init(w, t), c) }
+        set {
+            w = newValue.first.first
+            t = newValue.first.second
+            c = newValue.second
+        }
+    }
+
+    /// A quarter superellipse (exponent 4) from `a` to `b`, rounding the sharp corner `corner`.
+    private func addContinuousCorner(_ p: inout Path, from a: CGPoint, to b: CGPoint, corner: CGPoint) {
+        let r = hypot(a.x - corner.x, a.y - corner.y)
+        guard r > 0.5 else { p.addLine(to: b); return }
+        let e1 = CGPoint(x: (a.x - corner.x) / r, y: (a.y - corner.y) / r)
+        let e2 = CGPoint(x: (b.x - corner.x) / r, y: (b.y - corner.y) / r)
+        let o = CGPoint(x: corner.x + r * (e1.x + e2.x), y: corner.y + r * (e1.y + e2.y))
+        let exponent: CGFloat = 4
+        let steps = 20
+        for i in 1...steps {
+            let theta = CGFloat(i) / CGFloat(steps) * .pi / 2
+            let s1 = pow(sin(theta), 2 / exponent)
+            let s2 = pow(cos(theta), 2 / exponent)
+            p.addLine(to: CGPoint(x: o.x - r * (s1 * e1.x + s2 * e2.x),
+                                  y: o.y - r * (s1 * e1.y + s2 * e2.y)))
+        }
     }
 
     // Left open on purpose (it never returns along the top edge), so stroking it lights only the
     // outline that is visible. Filling closes it implicitly.
     func path(in r: CGRect) -> Path {
-        let k = max(0, t)
-        let kc = min(k, 1)
-        let cc = max(0, min(c, 1.2)) * (1 - kc)
+        let kw = max(0, w)
+        let kt = max(0, t)
+        let kwc = min(kw, 1)
+        let ktc = min(kt, 1)
+        let cc = max(0, min(c, 1.2)) * (1 - kwc)
         let nw = notchW + 2 * wing * cc
         let cx = r.midX
         let top = r.minY
-        let hw = nw + (headW - nw) * k
-        let bw = nw + (bodyW - nw) * k
-        let h = notchH + (height - sag - notchH) * k
-        let belly = sag * kc
-        let ear = 10 * kc + 6 * cc
-        let br = 8 + 4 * cc + 30 * kc
+        let hw = nw + (headW - nw) * kw
+        let bw = nw + (bodyW - nw) * kw
+        let h = notchH + (height - sag - notchH) * kt
+        let belly = sag * ktc
+        let ear = 10 * kwc + 6 * cc
+        let br = 8 + 4 * cc + 30 * ktc
         let yA = min(notchH - 10, h - br - 1)
-        let yB = min(yA + 42 * k, h - br)
+        let yB = min(yA + 42 * kt, h - br)
         let s = (yB - yA) * 0.62
 
         var p = Path()
@@ -87,10 +160,16 @@ struct IslandShape: Shape {
         p.addCurve(to: CGPoint(x: cx - bw / 2, y: top + yB),
                    control1: CGPoint(x: cx - hw / 2, y: top + yA + s),
                    control2: CGPoint(x: cx - bw / 2, y: top + yB - s))
-        p.addLine(to: CGPoint(x: cx - bw / 2, y: top + h - br))
-        p.addQuadCurve(to: CGPoint(x: cx - bw / 2 + br, y: top + h), control: CGPoint(x: cx - bw / 2, y: top + h))
-        p.addQuadCurve(to: CGPoint(x: cx + bw / 2 - br, y: top + h), control: CGPoint(x: cx, y: top + h + 2 * belly))
-        p.addQuadCurve(to: CGPoint(x: cx + bw / 2, y: top + h - br), control: CGPoint(x: cx + bw / 2, y: top + h))
+        let leftStart = CGPoint(x: cx - bw / 2, y: top + h - br)
+        p.addLine(to: leftStart)
+        addContinuousCorner(&p, from: leftStart,
+                            to: CGPoint(x: cx - bw / 2 + br, y: top + h),
+                            corner: CGPoint(x: cx - bw / 2, y: top + h))
+        let rightStart = CGPoint(x: cx + bw / 2 - br, y: top + h)
+        p.addQuadCurve(to: rightStart, control: CGPoint(x: cx, y: top + h + 2 * belly))
+        addContinuousCorner(&p, from: rightStart,
+                            to: CGPoint(x: cx + bw / 2, y: top + h - br),
+                            corner: CGPoint(x: cx + bw / 2, y: top + h))
         p.addLine(to: CGPoint(x: cx + bw / 2, y: top + yB))
         p.addCurve(to: CGPoint(x: cx + hw / 2, y: top + yA),
                    control1: CGPoint(x: cx + bw / 2, y: top + yB - s),
@@ -109,17 +188,22 @@ struct RimLight: View {
     let shape: IslandShape
     let drawn: CGFloat
     let strength: CGFloat
+    var glassy = false
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
             let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) / 9 * 360
-            let grad = AngularGradient(colors: [DS.blue, DS.violet, DS.rose, DS.violet, DS.blue],
-                                       center: .center, angle: .degrees(phase))
+            // Glass: a white specular edge whose highlight slowly travels (like light on real glass).
+            // Obsidian: the aurora.
+            let colors: [Color] = glassy
+                ? [Color.white.opacity(0.95), Color.white.opacity(0.30), Color.white.opacity(0.70), Color.white.opacity(0.30), Color.white.opacity(0.95)]
+                : [DS.blue, DS.violet, DS.rose, DS.violet, DS.blue]
+            let grad = AngularGradient(colors: colors, center: .center, angle: .degrees(phase))
             ZStack {
                 shape.trim(from: 0, to: drawn)
                     .stroke(grad, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .blur(radius: 9)
-                    .opacity(0.6)
+                    .opacity(glassy ? 0.22 : 0.6)
                 shape.trim(from: 0, to: drawn)
                     .stroke(grad, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
             }
@@ -330,47 +414,149 @@ struct ChipButton: View {
     }
 }
 
+// MARK: Glass
+
+/// Real behind-window blur that stays "active" even though our panel never becomes key.
+struct VisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .hudWindow
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = material
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.appearance = NSAppearance(named: .vibrantDark)
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
+}
+
+/// The trick that joins a black hardware notch to a glass island: the island is pure black where it
+/// touches the notch and dissolves, through an eased gradient (no visible edge), into the frosted glass
+/// below, with a soft drop of ink hanging under the camera. The black never ends, it just thins out.
+struct InkFade: View {
+    let headH: CGFloat
+    let total: CGFloat
+
+    var body: some View {
+        let a = (headH + 4) / total
+        let b = (headH + 66) / total
+        ZStack {
+            LinearGradient(stops: [
+                .init(color: Color.black, location: 0),
+                .init(color: Color.black, location: a),
+                .init(color: Color.black.opacity(0.88), location: a + (b - a) * 0.25),
+                .init(color: Color.black.opacity(0.56), location: a + (b - a) * 0.50),
+                .init(color: Color.black.opacity(0.22), location: a + (b - a) * 0.75),
+                .init(color: Color.clear, location: b)
+            ], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [Color.black.opacity(0.62), Color.clear],
+                           center: UnitPoint(x: 0.5, y: a), startRadius: 0, endRadius: 150)
+                .scaleEffect(x: 1.8, y: 1, anchor: UnitPoint(x: 0.5, y: a))
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// A Control-Center-style tile: a lighter sheet of glass inside the glass, with a hairline specular edge.
+/// Its radius is concentric with the island's (island 38 − inset 14 = 24).
+struct Tile: ViewModifier {
+    var tint: Color?
+    var radius: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(Color.white.opacity(0.10))
+                    if let tint { shape.fill(tint.opacity(0.20)) }
+                }
+            }
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.05)],
+                                                  startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+            }
+    }
+}
+
+extension View {
+    func tile(tint: Color? = nil) -> some View { modifier(Tile(tint: tint)) }
+}
+
 // MARK: Root
 
 enum Metrics {
     /// Width of each "wing" the notch grows beside itself while a live activity is running.
     static let wing: CGFloat = 66
+    /// How much wider than the notch the island's head is: room for the tab icons on both sides.
+    static let headExtra: CGFloat = 232
 }
 
 struct NotchRoot: View {
     @EnvironmentObject var state: NotchState
     @ObservedObject private var timer = TimerModel.shared
+    @ObservedObject private var music = NowPlayingModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("openWidth") private var storedWidth = Defaults.openWidth
     @AppStorage("openHeight") private var storedHeight = Defaults.openHeight
     @AppStorage("motion") private var motionRaw = Defaults.motion
+    @AppStorage("surface") private var surfaceRaw = Defaults.surface
+    @AppStorage("musicWings") private var musicWings = Defaults.musicWings
     // Never smaller than the layout needs, whatever an older version saved.
     private var openWidth: CGFloat { CGFloat(max(storedWidth, Defaults.minWidth)) }
     private var openHeight: CGFloat { CGFloat(max(storedHeight, Defaults.minHeight)) }
     private var motion: Motion { Motion(rawValue: motionRaw) ?? .smooth }
+    private var glass: Bool { surfaceRaw != "obsidian" }
+    // Width and height progress are animated separately (see Motion.width / Motion.height).
+    @State private var wProgress: CGFloat = 0
+    @State private var hProgress: CGFloat = 0
 
     var body: some View {
         let open = state.isOpen
         // Compact state (like the Dynamic Island): while a live activity runs, the closed notch grows wings.
-        let compact = !open && (timer.isActive || timer.phase == .finished || state.chargingFlash)
-        let island = IslandShape(t: open ? 1 : 0, c: compact ? 1 : 0,
+        let compact = !open && (timer.isActive || timer.phase == .finished || state.chargingFlash
+                                || (musicWings && music.isPlaying))
+        let island = IslandShape(w: wProgress, t: hProgress, c: compact ? 1 : 0,
                                  notchW: state.notch.width, notchH: state.notch.height,
-                                 headW: state.notch.width + 176, bodyW: openWidth,
+                                 headW: state.notch.width + Metrics.headExtra, bodyW: openWidth,
                                  height: openHeight, sag: 12, wing: Metrics.wing)
-        let drawn: CGFloat = (open || compact) ? 1 : state.glow
-        let strength: CGFloat = open ? 1 : (compact ? max(state.glow, 0.4) : state.glow)
         // Closed on a notched Mac with nothing going on: draw NOTHING, the hardware notch is already black.
         let visible: CGFloat = (open || compact) ? 1 : (state.hasNotch ? 0 : state.glow)
+        // Glass fades in as the island grows, so the compact wings and the first frames stay pure black.
+        let glassAmount: Double = glass ? Double(min(1, max(0, hProgress * 1.25))) : 0
+        let bevel: LinearGradient = glass
+            ? LinearGradient(stops: [
+                .init(color: Color.clear, location: 0),
+                .init(color: Color.white.opacity(0.0), location: 0.12),
+                .init(color: Color.white.opacity(0.34), location: 0.55),
+                .init(color: Color.white.opacity(0.14), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color.white.opacity(0.12), Color.clear], startPoint: .top, endPoint: .bottom)
 
         ZStack(alignment: .top) {
             ZStack(alignment: .top) {
-                // Obsidian: pure black at the top (seamless with the notch), a faint blue depth lower down.
-                LinearGradient(colors: [Color.black, Color(red: 0.035, green: 0.035, blue: 0.07)],
-                               startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Color(red: 0.08, green: 0.08, blue: 0.15), Color.clear],
-                               center: UnitPoint(x: 0.5, y: 0.85), startRadius: 0, endRadius: 330)
-                    .mask(LinearGradient(colors: [Color.clear, Color.white],
-                                         startPoint: UnitPoint(x: 0.5, y: 0.25), endPoint: UnitPoint(x: 0.5, y: 0.7)))
+                // Base: pure black. It is what the notch is, and what the compact wings are.
+                Color.black
+                if glass {
+                    ZStack {
+                        VisualEffect()
+                        Color.black.opacity(0.20)                  // contrast scrim, like Control Center in dark mode
+                        LinearGradient(colors: [Color.white.opacity(0.10), Color.clear],
+                                       startPoint: .top, endPoint: .center)
+                        InkFade(headH: state.notch.height, total: openHeight)
+                    }
+                    .opacity(glassAmount)
+                } else {
+                    // Obsidian: pure black at the top, a faint blue depth lower down.
+                    LinearGradient(colors: [Color.black, Color(red: 0.035, green: 0.035, blue: 0.07)],
+                                   startPoint: .top, endPoint: .bottom)
+                    RadialGradient(colors: [Color(red: 0.08, green: 0.08, blue: 0.15), Color.clear],
+                                   center: UnitPoint(x: 0.5, y: 0.85), startRadius: 0, endRadius: 330)
+                        .mask(LinearGradient(colors: [Color.clear, Color.white],
+                                             startPoint: UnitPoint(x: 0.5, y: 0.25), endPoint: UnitPoint(x: 0.5, y: 0.7)))
+                }
                 if compact {
                     CompactWings()
                         .frame(width: state.notch.width + 2 * Metrics.wing, height: state.notch.height)
@@ -378,10 +564,18 @@ struct NotchRoot: View {
                         .transition(.opacity)
                 }
                 if open {
-                    AuroraGlow()
-                        .frame(width: openWidth, height: 130)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .transition(.opacity)
+                    // Pressing the island's own surface squishes it like a physical button (buttons keep their taps).
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in if !state.pressed { state.pressed = true } }
+                            .onEnded { _ in state.pressed = false })
+                    if !glass {
+                        AuroraGlow()
+                            .frame(width: openWidth, height: 130)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .transition(.opacity)
+                    }
                     Sheen()
                         .frame(width: openWidth, height: openHeight)
                     // Pages follow your fingers while you swipe sideways.
@@ -389,6 +583,7 @@ struct NotchRoot: View {
                         Group {
                             switch state.tab {
                             case .home: HomeSurface(width: openWidth, height: openHeight)
+                            case .timer: TimerSurface(width: openWidth, height: openHeight)
                             case .clipboard: ClipboardSurface(width: openWidth, height: openHeight)
                             }
                         }
@@ -402,8 +597,7 @@ struct NotchRoot: View {
                         .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.1)))
                 }
                 // Inner bevel: a hairline of light on the inside of the edge makes the slab feel physical.
-                island.stroke(LinearGradient(colors: [Color.white.opacity(0.12), Color.clear],
-                                             startPoint: .top, endPoint: .bottom), lineWidth: 1.5)
+                island.stroke(bevel, lineWidth: glass ? 1.4 : 1.5)
                     .allowsHitTesting(false)
             }
             .frame(width: openWidth, height: openHeight, alignment: .top)
@@ -412,22 +606,28 @@ struct NotchRoot: View {
             .shadow(color: .black.opacity(open ? 0.40 : 0), radius: 4, y: 2)     // tight contact shadow
             .opacity(visible)
 
-            if open || compact || state.glow > 0 {
-                RimLight(shape: island, drawn: drawn, strength: strength)
+            if open || state.glow > 0 {
+                RimLight(shape: island, drawn: open ? 1 : state.glow, strength: open ? 1 : state.glow, glassy: glass)
                     .frame(width: openWidth, height: openHeight, alignment: .top)
             }
         }
+        .scaleEffect(state.pressed ? 0.988 : 1, anchor: .top)
+        .animation(DS.Springs.press, value: state.pressed)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // Order matters: the nearer modifier wins when both values change together (compact → open).
         .animation(open ? motion.open(reduced: reduceMotion) : motion.close(reduced: reduceMotion), value: open)
         .animation(.spring(duration: 0.5, bounce: 0.28), value: compact)
         .animation(.easeOut(duration: 0.18), value: state.glow)
+        .onChange(of: state.isOpen) { _, nowOpen in
+            withAnimation(motion.width(opening: nowOpen, reduced: reduceMotion)) { wProgress = nowOpen ? 1 : 0 }
+            withAnimation(motion.height(opening: nowOpen, reduced: reduceMotion)) { hProgress = nowOpen ? 1 : 0 }
+        }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
 }
 
-/// Tabs left of the camera; pin and settings right of it. The selection capsule glides between tabs.
+/// Three pages on the left of the camera; pin and settings on the right. The selection capsule glides.
 struct HeadBar: View {
     @EnvironmentObject var state: NotchState
     @ObservedObject private var updater = Updater.shared
@@ -444,14 +644,13 @@ struct HeadBar: View {
                 } label: {
                     Image(systemName: t.symbol)
                         .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 34, height: 24)
-                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.45))
+                        .frame(width: 30, height: 24)
+                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.5))
                         .background {
                             if selected {
                                 Capsule()
-                                    .fill(LinearGradient(colors: [Color.white.opacity(0.24), Color.white.opacity(0.10)],
+                                    .fill(LinearGradient(colors: [Color.white.opacity(0.26), Color.white.opacity(0.12)],
                                                          startPoint: .top, endPoint: .bottom))
-                                    .shadow(color: DS.violet.opacity(0.5), radius: 6)
                                     .matchedGeometryEffect(id: "tab", in: ns)
                             }
                         }
@@ -470,14 +669,10 @@ struct HeadBar: View {
                 Image(systemName: state.pinned ? "pin.fill" : "pin")
                     .font(.system(size: 12, weight: .semibold))
                     .rotationEffect(.degrees(state.pinned ? 0 : 35))
-                    .frame(width: 34, height: 24)
-                    .foregroundStyle(state.pinned ? Color.white : Color.white.opacity(0.45))
+                    .frame(width: 30, height: 24)
+                    .foregroundStyle(state.pinned ? Color.white : Color.white.opacity(0.5))
                     .background {
-                        if state.pinned {
-                            Capsule()
-                                .fill(Color.white.opacity(0.18))
-                                .shadow(color: DS.violet.opacity(0.5), radius: 6)
-                        }
+                        if state.pinned { Capsule().fill(Color.white.opacity(0.2)) }
                     }
                     .contentShape(Capsule())
             }
@@ -487,8 +682,8 @@ struct HeadBar: View {
             Button { state.requestClose(); SettingsWindow.show() } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 34, height: 24)
-                    .foregroundStyle(Color.white.opacity(0.45))
+                    .frame(width: 30, height: 24)
+                    .foregroundStyle(Color.white.opacity(0.5))
                     .contentShape(Capsule())
                     // A glowing dot when an update is waiting.
                     .overlay(alignment: .topTrailing) {
@@ -497,7 +692,7 @@ struct HeadBar: View {
                                 .fill(DS.rose)
                                 .frame(width: 7, height: 7)
                                 .shadow(color: DS.rose.opacity(0.9), radius: 4)
-                                .offset(x: -3, y: 1)
+                                .offset(x: -2, y: 1)
                         }
                     }
             }
@@ -505,17 +700,20 @@ struct HeadBar: View {
             .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16)
-        .frame(width: state.notch.width + 176, height: state.notch.height)
+        .frame(width: state.notch.width + Metrics.headExtra, height: state.notch.height)
     }
 }
 
-// MARK: Home — the notch is the axis of the whole composition
+// MARK: Home: two glass tiles that follow the island's bell shape
 //
-//        [tabs]        ▮ notch ▮        [gear]
-//   [ transport ]    21:32 (hero)    [ day ring ]      ← symmetric wings around the hero
-//   ───────────── glowing floor line ─────────────
-//          icons standing on it, reflected below      ← Dock-like, centred, scrolls when long
-//   APPS                                     [Edit]
+//          [tabs]       ▮ notch ▮       [pin ⚙︎]
+//        ┌──────── now playing / clock ────────┐      narrow, directly under the camera
+//   ┌────┴─────────────────────────────────────┴────┐
+//   │   icons standing on a glowing floor line      │   wide: the dock
+//   └───────────────────────────────────────────────┘
+//
+// The menu bar already shows the time and the battery, so neither is a permanent fixture here:
+// the hero is whatever is playing, and the clock is only the idle fallback.
 
 struct HomeSurface: View {
     @EnvironmentObject var state: NotchState
@@ -526,52 +724,17 @@ struct HomeSurface: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer().frame(height: state.notch.height + 6)
-            TopTier(shown: shown).frame(height: 82)
-            Spacer().frame(height: 10)
-            DockTier(shown: shown).frame(height: 80)
+            HomeHero(shown: shown)
+            Spacer().frame(height: 8)
+            DockTier(shown: shown)
+                .padding(.vertical, 6)
+                .frame(width: 580, height: 92)
+                .tile()
+                .reveal(shown, delay: 0.2)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 34)
         .frame(width: width, height: height, alignment: .top)
         .onAppear { shown = true }
-    }
-}
-
-struct TopTier: View {
-    let shown: Bool
-
-    var body: some View {
-        TimelineView(.everyMinute) { ctx in
-            HStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        MediaButton(symbol: "backward.fill", key: .previous, big: false, label: "Previous")
-                        MediaButton(symbol: "playpause.fill", key: .playPause, big: true, label: "Play or pause")
-                        MediaButton(symbol: "forward.fill", key: .next, big: false, label: "Next")
-                    }
-                    .frame(height: 62)
-                    ZoneLabel("PLAYBACK")
-                }
-                .frame(width: 150)
-                .slide(shown, from: 70, delay: 0.22)
-                .parallax(3)
-
-                HeroView(date: ctx.date)
-                    .frame(maxWidth: .infinity)
-                    .background {
-                        RadialGradient(colors: [DS.blue.opacity(0.20), Color.clear],
-                                       center: .center, startRadius: 0, endRadius: 120)
-                            .frame(width: 250, height: 130)
-                    }
-                    .dropIn(shown, delay: 0.12)
-                    .parallax(6)
-
-                BatteryRing(shown: shown)
-                    .frame(width: 150)
-                    .slide(shown, from: -70, delay: 0.22)
-                    .parallax(3)
-            }
-        }
     }
 }
 
@@ -585,7 +748,7 @@ struct MediaButton: View {
     var body: some View {
         Button {
             taps += 1
-            MediaKey.send(key)
+            NowPlayingModel.shared.send(key)
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: big ? 18 : 14, weight: .bold))

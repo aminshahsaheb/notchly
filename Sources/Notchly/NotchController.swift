@@ -31,6 +31,8 @@ final class NotchState: ObservableObject {
     @Published var chargingFlash = false
     /// Live horizontal offset while swiping between pages with two fingers.
     @Published var pageDrag: CGFloat = 0
+    /// The island's own surface is being pressed (it squishes slightly, like a physical button).
+    @Published var pressed = false
     var requestClose: () -> Void = {}
 }
 
@@ -113,6 +115,7 @@ final class NotchController {
         }
         TimerModel.shared.onFinish = { [weak self] in self?.timerFinished() }
         BatteryModel.shared.onPlugIn = { [weak self] in self?.flashCharging() }
+        NowPlayingModel.shared.start()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.set(false); self?.layout() }
@@ -161,14 +164,15 @@ final class NotchController {
 
     private var compactActive: Bool {
         let t = TimerModel.shared
-        return t.isActive || t.phase == .finished || state.chargingFlash
+        let musicWings = (UserDefaults.standard.object(forKey: "musicWings") as? Bool) ?? Defaults.musicWings
+        return t.isActive || t.phase == .finished || state.chargingFlash || (musicWings && NowPlayingModel.shared.isPlaying)
     }
 
     /// Open state = the head (beside the camera) plus the body below it, not the empty menu-bar corners.
     private func insideOpen(_ p: NSPoint) -> Bool {
         guard let s = screen else { return false }
         let z = openSize, nh = state.notch.height
-        let headW = state.notch.width + 176 + 16
+        let headW = state.notch.width + Metrics.headExtra + 16
         let head = NSRect(x: s.frame.midX - headW / 2, y: s.frame.maxY - nh - 16, width: headW, height: nh + 20)
         let body = NSRect(x: s.frame.midX - z.width / 2 - 8, y: s.frame.maxY - z.height - 10,
                           width: z.width + 16, height: z.height - nh - 12 + 10)
@@ -231,11 +235,13 @@ final class NotchController {
             }
         }
         panel.ignoresMouseEvents = !open
+        NowPlayingModel.shared.isOpen = open
         sheen.point = CGPoint(x: -999, y: -999)
         if !open {
             state.glow = 0
             state.pinned = false
             state.pageDrag = 0
+            state.pressed = false
         }
         state.isOpen = open
     }
@@ -246,6 +252,7 @@ final class NotchController {
         NSSound(named: "Glass")?.play()
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         set(true)
+        state.tab = .timer                                  // show the alert where it lives
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
             guard let self else { return }

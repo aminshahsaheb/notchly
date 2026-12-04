@@ -5,9 +5,9 @@ import ServiceManagement
 /// Single source of truth for every default value (used by views and the controller).
 enum Defaults {
     static let openWidth = 620.0
-    static let openHeight = 232.0
+    static let openHeight = 244.0
     static let minWidth = 600.0
-    static let minHeight = 232.0
+    static let minHeight = 244.0
     static let hoverDelay = 0.10
     static let closeDelay = 0.30
     static let haptics = true
@@ -15,8 +15,10 @@ enum Defaults {
     static let tab = "home"
     static let apps = "com.apple.finder,com.apple.Safari,com.apple.mail,com.apple.MobileSMS,com.apple.iCal,com.apple.Notes,com.apple.reminders,com.apple.Music,com.apple.Photos,com.apple.Maps,com.apple.AppStore,com.apple.systempreferences"
     static let peek = true
+    static let surface = "glass"          // "glass" (frosted, like Control Center) or "obsidian" (pure black)
+    static let musicWings = true
     static let clipboard = false
-    static let keys = ["openWidth", "openHeight", "hoverDelay", "closeDelay", "haptics", "motion", "tab", "apps", "peek", "clipboard"]
+    static let keys = ["openWidth", "openHeight", "hoverDelay", "closeDelay", "haptics", "motion", "tab", "apps", "peek", "clipboard", "surface", "musicWings"]
 }
 
 @main

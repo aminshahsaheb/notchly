@@ -13,6 +13,8 @@ struct SettingsView: View {
     @AppStorage("peek") private var peek = Defaults.peek
     @AppStorage("clipboard") private var clipboard = Defaults.clipboard
     @AppStorage("apps") private var apps = Defaults.apps
+    @AppStorage("surface") private var surface = Defaults.surface
+    @AppStorage("musicWings") private var musicWings = Defaults.musicWings
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
     private var appIDs: [String] { apps.split(separator: ",").map(String.init) }
@@ -24,6 +26,7 @@ struct SettingsView: View {
                 slider("Close delay", $close, 0.05...1, "s")
                 Toggle("Haptic feedback", isOn: $haptics)
                 Toggle("Notch lights up as you approach", isOn: $peek)
+                Toggle("Show music beside the notch while it plays", isOn: $musicWings)
                 Picker("Opens on", selection: $tab) {
                     ForEach(NotchTab.allCases) { Text($0.title).tag($0.rawValue) }
                 }
@@ -33,8 +36,13 @@ struct SettingsView: View {
                     ForEach(Motion.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.segmented)
+                Picker("Surface", selection: $surface) {
+                    Text("Glass").tag("glass")
+                    Text("Obsidian").tag("obsidian")
+                }
+                .pickerStyle(.segmented)
                 slider("Width", $width, 600...800, "pt")
-                slider("Height", $height, 232...300, "pt")
+                slider("Height", $height, 244...320, "pt")
             }
             Section("Apps in the notch") {
                 ForEach(Array(appIDs.enumerated()), id: \.element) { i, id in

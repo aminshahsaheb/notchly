@@ -1,80 +1,280 @@
 import SwiftUI
 import AppKit
 
+/// Kept for `NotchState`; the timer now has its own page.
 enum HeroMode { case clock, timer }
 
+@MainActor
+func openApp(_ bundleID: String, then state: NotchState) {
+    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+    }
+    state.requestClose()
+}
+
+// MARK: Compact wings (the Dynamic Island's compact state)
+
 /// What the notch shows while it is closed and something is going on: the compact "wings" beside the
-/// camera (the Dynamic Island's compact state). A running timer wins over a charging alert.
+/// camera. Priority: timer, then a charger plug-in, then music. Content hugs the outer ends, like iOS.
 struct CompactWings: View {
     @EnvironmentObject var state: NotchState
     @ObservedObject private var timer = TimerModel.shared
     @ObservedObject private var battery = BatteryModel.shared
+    @ObservedObject private var music = NowPlayingModel.shared
 
-    private var showsTimer: Bool { timer.isActive || timer.phase == .finished }
+    private enum Kind { case timer, charging, music }
+
+    private var kind: Kind {
+        if timer.isActive || timer.phase == .finished { return .timer }
+        if state.chargingFlash { return .charging }
+        return .music
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            leading.frame(width: Metrics.wing)
+            leading.padding(.leading, 12).frame(width: Metrics.wing, alignment: .leading)
             Color.clear.frame(width: state.notch.width)
-            trailing.frame(width: Metrics.wing)
+            trailing.padding(.trailing, 12).frame(width: Metrics.wing, alignment: .trailing)
         }
         .frame(height: state.notch.height)
     }
 
     @ViewBuilder private var leading: some View {
-        if showsTimer {
+        switch kind {
+        case .timer:
             ZStack {
                 Circle().stroke(Color.white.opacity(0.18), lineWidth: 2)
                 Circle()
                     .trim(from: 0, to: CGFloat(timer.remainingFraction))
-                    .stroke(timer.phase == .finished ? DS.rose : DS.violet,
-                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .stroke(DS.amber, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Image(systemName: timer.phase == .finished ? "bell.fill" : (timer.phase == .paused ? "pause.fill" : "timer"))
                     .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(DS.amber)
             }
             .frame(width: 18, height: 18)
-        } else {
+        case .charging:
             Image(systemName: "bolt.fill")
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Color.green)
-                .shadow(color: Color.green.opacity(0.7), radius: 4)
+                .foregroundStyle(DS.green)
+                .shadow(color: DS.green.opacity(0.7), radius: 4)
+        case .music:
+            Group {
+                if let image = music.artwork {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(music.accent.opacity(0.4))
+                        .overlay(Image(systemName: "music.note").font(.system(size: 9, weight: .bold)))
+                }
+            }
+            .frame(width: 20, height: 20)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
     }
 
     @ViewBuilder private var trailing: some View {
-        if showsTimer {
+        switch kind {
+        case .timer:
             Text(timer.phase == .finished ? "Done" : timer.clockString)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(timer.phase == .paused ? Color.white.opacity(0.6) : Color.white)
-        } else {
+                .foregroundStyle(timer.phase == .paused ? DS.amber.opacity(0.6) : DS.amber)
+        case .charging:
             Text("\(battery.percent)%")
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
+        case .music:
+            Waveform(color: music.accent)
         }
     }
 }
 
-/// The hero spot under the camera. Everything in it responds:
-/// tap the time → timer · tap the date → Calendar · pick a duration → it starts (and lives in the
-/// notch's wings after you leave) · when it ends the island opens by itself.
-struct HeroView: View {
+/// Four bars dancing while music plays (the live-activity waveform).
+struct Waveform: View {
+    let color: Color
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2) {
+                ForEach(0..<4, id: \.self) { i in
+                    Capsule()
+                        .fill(color)
+                        .frame(width: 2.5, height: 5 + 9 * CGFloat(abs(sin(t * (2.2 + Double(i) * 0.7) + Double(i)))))
+                }
+            }
+            .frame(height: 16)
+        }
+    }
+}
+
+// MARK: Home hero: now playing, or the idle clock
+
+/// The glass tile under the camera. It shows what is playing; with nothing playing it falls back to
+/// a calm clock (the menu bar has one too, so it is deliberately only the fallback).
+struct HomeHero: View {
+    @ObservedObject private var music = NowPlayingModel.shared
+    let shown: Bool
+
+    var body: some View {
+        let playing = music.track != nil
+        TimelineView(.everyMinute) { ctx in
+            ZStack {
+                if playing {
+                    NowPlayingTile().transition(.blurScale)
+                } else {
+                    IdleTile(date: ctx.date).transition(.blurScale)
+                }
+            }
+            .animation(.spring(duration: 0.5, bounce: 0.2), value: playing)
+        }
+        .frame(width: 400, height: 84)
+        .tile(tint: playing ? music.accent : nil)
+        .dropIn(shown, delay: 0.12)
+        .parallax(5)
+    }
+}
+
+struct NowPlayingTile: View {
+    @ObservedObject private var music = NowPlayingModel.shared
+
+    var body: some View {
+        if let track = music.track {
+            HStack(spacing: 12) {
+                artwork
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(track.title)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .lineLimit(1)
+                    Text(track.artist.isEmpty ? track.album : track.artist)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if music.hasPosition && track.duration > 0 { progress(duration: track.duration) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    MediaButton(symbol: "backward.fill", key: .previous, big: false, label: "Previous")
+                    MediaButton(symbol: music.isPlaying ? "pause.fill" : "play.fill", key: .playPause, big: true,
+                                label: music.isPlaying ? "Pause" : "Play")
+                    MediaButton(symbol: "forward.fill", key: .next, big: false, label: "Next")
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private var artwork: some View {
+        Group {
+            if let image = music.artwork {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(colors: [music.accent.opacity(0.7), music.accent.opacity(0.25)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note").font(.system(size: 22, weight: .semibold))
+                }
+            }
+        }
+        .frame(width: 60, height: 60)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: music.accent.opacity(0.45), radius: 10, y: 3)
+    }
+
+    private func progress(duration: Double) -> some View {
+        TimelineView(.animation(minimumInterval: 0.5)) { ctx in
+            let position = music.livePosition(at: ctx.date)
+            HStack(spacing: 6) {
+                Text(Self.format(position))
+                    .font(.system(size: 9, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Capsule()
+                    .fill(Color.white.opacity(0.16))
+                    .frame(height: 3)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { g in
+                            Capsule()
+                                .fill(Color.white.opacity(0.92))
+                                .frame(width: max(3, g.size.width * CGFloat(min(1, position / max(duration, 1)))))
+                        }
+                    }
+                Text("-" + Self.format(max(0, duration - position)))
+                    .font(.system(size: 9, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private static func format(_ seconds: Double) -> String {
+        let s = Int(seconds)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+struct IdleTile: View {
     @EnvironmentObject var state: NotchState
-    @ObservedObject private var timer = TimerModel.shared
     let date: Date
 
-    private var timeString: String { date.formatted(date: .omitted, time: .shortened) }
-    private var dateString: String { date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()) }
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 40, weight: .semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(LinearGradient(colors: [Color.white, Color.white.opacity(0.72)],
+                                                startPoint: .top, endPoint: .bottom))
+                .contentTransition(.numericText())
+            Button { openApp("com.apple.iCal", then: state) } label: {
+                Text(date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(HoverPressStyle(hoverScale: 1.05))
+            .accessibilityLabel("Open Calendar")
+        }
+    }
+}
+
+// MARK: Timer page
+
+struct TimerSurface: View {
+    @EnvironmentObject var state: NotchState
+    let width: CGFloat
+    let height: CGFloat
+    @State private var shown = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer().frame(height: state.notch.height + 6)
+            TimerPanel()
+                .frame(width: 400, height: 150)
+                .tile(tint: nil)
+                .dropIn(shown, delay: 0.12)
+                .parallax(4)
+            Spacer(minLength: 0)
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .onAppear { shown = true }
+    }
+}
+
+/// Pick a duration → it starts, keeps running in the notch's wings after you leave, and when it ends the
+/// island opens by itself.
+struct TimerPanel: View {
+    @EnvironmentObject var state: NotchState
+    @ObservedObject private var timer = TimerModel.shared
 
     private var key: String {
         if timer.phase == .finished { return "finished" }
-        if state.heroMode == .timer { return timer.isActive ? "running" : "picker" }
-        return "clock"
+        return timer.isActive ? "running" : "picker"
     }
 
-    private var digitFill: LinearGradient {
-        LinearGradient(colors: [Color.white, Color.white.opacity(0.68)], startPoint: .top, endPoint: .bottom)
+    private var amberFill: LinearGradient {
+        LinearGradient(colors: [DS.amber, DS.amber.opacity(0.78)], startPoint: .top, endPoint: .bottom)
     }
 
     var body: some View {
@@ -83,8 +283,7 @@ struct HeroView: View {
                 switch key {
                 case "finished": finished
                 case "running": running
-                case "picker": picker
-                default: clock
+                default: picker
                 }
             }
             .id(key)
@@ -93,88 +292,43 @@ struct HeroView: View {
         .animation(.spring(duration: 0.5, bounce: 0.2), value: key)
     }
 
-    // MARK: Clock
-
-    private var clock: some View {
-        VStack(spacing: 3) {
-            Button { showTimer() } label: {
-                Text(timeString)
-                    .font(.system(size: 48, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .foregroundStyle(digitFill)
-                    .shadow(color: DS.blue.opacity(0.40), radius: 12)
-                    .contentTransition(.numericText())
-                    .animation(.smooth, value: timeString)
-            }
-            .buttonStyle(HoverPressStyle(hoverScale: 1.04))
-            .accessibilityLabel("Clock. Tap to open the timer.")
-
-            HStack(spacing: 6) {
-                Button { openApp("com.apple.iCal") } label: {
-                    Text(dateString)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(HoverPressStyle(hoverScale: 1.05))
-                .accessibilityLabel("Open Calendar")
-
-                Button { showTimer() } label: {
-                    Image(systemName: "timer")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(DS.violet)
-                        .padding(4)
-                        .background(Circle().fill(Color.white.opacity(0.08)))
-                }
-                .buttonStyle(HoverPressStyle(hoverScale: 1.15))
-                .accessibilityLabel("Timer")
-            }
-        }
-    }
-
-    // MARK: Timer
-
     private var picker: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 12) {
             ZoneLabel("TIMER")
             HStack(spacing: 8) {
-                ForEach([1, 5, 10, 25], id: \.self) { minutes in
-                    Button { startTimer(minutes) } label: {
+                ForEach([1, 5, 10, 15, 25, 45], id: \.self) { minutes in
+                    Button { start(minutes) } label: {
                         VStack(spacing: 0) {
-                            Text("\(minutes)")
-                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                            Text("min")
-                                .font(.system(size: 8, weight: .medium))
-                                .foregroundStyle(.secondary)
+                            Text("\(minutes)").font(.system(size: 18, weight: .semibold))
+                            Text("min").font(.system(size: 8, weight: .medium)).foregroundStyle(.secondary)
                         }
-                        .frame(width: 46, height: 36)
-                        .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .frame(width: 48, height: 44)
+                        .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
                     }
                     .buttonStyle(HoverPressStyle(hoverScale: 1.08))
                     .accessibilityLabel("\(minutes) minute timer")
                 }
             }
-            ChipButton(title: "Clock", active: false) {
-                withAnimation(.spring(duration: 0.45, bounce: 0.2)) { state.heroMode = .clock }
-            }
+            Text("It keeps running beside the notch when you close this.")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
         }
     }
 
     private var running: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 12) {
+        VStack(spacing: 10) {
+            HStack(spacing: 18) {
                 roundButton(timer.phase == .paused ? "play.fill" : "pause.fill",
-                            label: timer.phase == .paused ? "Resume" : "Pause") {
+                            label: timer.phase == .paused ? "Resume" : "Pause", tint: DS.amber) {
                     if timer.phase == .paused { timer.resume() } else { timer.pause() }
                 }
                 Text(timer.clockString)
-                    .font(.system(size: 44, weight: .semibold, design: .rounded))
+                    .font(.system(size: 56, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(digitFill)
-                    .shadow(color: DS.violet.opacity(0.45), radius: 12)
+                    .foregroundStyle(amberFill)
+                    .shadow(color: DS.amber.opacity(0.40), radius: 12)
                     .opacity(timer.phase == .paused ? 0.6 : 1)
                     .contentTransition(.numericText())
                     .animation(.smooth, value: timer.seconds)
@@ -182,127 +336,43 @@ struct HeroView: View {
             }
             Capsule()
                 .fill(Color.white.opacity(0.10))
-                .frame(width: 160, height: 3)
+                .frame(width: 200, height: 3)
                 .overlay(alignment: .leading) {
                     Capsule()
-                        .fill(LinearGradient(colors: [DS.blue, DS.violet], startPoint: .leading, endPoint: .trailing))
-                        .shadow(color: DS.violet.opacity(0.6), radius: 4)
-                        .frame(width: max(4, 160 * CGFloat(timer.remainingFraction)))
+                        .fill(LinearGradient(colors: [DS.amber, DS.amber.opacity(0.7)], startPoint: .leading, endPoint: .trailing))
+                        .shadow(color: DS.amber.opacity(0.6), radius: 4)
+                        .frame(width: max(4, 200 * CGFloat(timer.remainingFraction)))
                 }
         }
     }
 
     private var finished: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: "bell.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(DS.rose)
+                    .font(.system(size: 26))
+                    .foregroundStyle(DS.amber)
                     .symbolEffect(.pulse)
-                Text("Time's up")
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
-                    .foregroundStyle(digitFill)
+                Text("Time's up").font(.system(size: 34, weight: .semibold))
             }
-            ChipButton(title: "Dismiss", active: true) {
-                timer.acknowledge()
-                withAnimation(.spring(duration: 0.45, bounce: 0.2)) { state.heroMode = .clock }
-            }
+            ChipButton(title: "Dismiss", active: true) { timer.acknowledge() }
         }
     }
 
-    // MARK: Helpers
-
-    private func roundButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    private func roundButton(_ symbol: String, label: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .bold))
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(Color.white.opacity(0.12)))
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(tint.opacity(0.2)))
         }
         .buttonStyle(HoverPressStyle(hoverScale: 1.1))
         .accessibilityLabel(label)
     }
 
-    private func showTimer() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        withAnimation(.spring(duration: 0.45, bounce: 0.2)) { state.heroMode = .timer }
-    }
-
-    private func startTimer(_ minutes: Int) {
+    private func start(_ minutes: Int) {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         timer.start(minutes: minutes)
-    }
-
-    private func openApp(_ id: String) {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
-        }
-        state.requestClose()
-    }
-}
-
-/// Battery, as a ring that draws itself. Green and bolted while charging, rose when low.
-/// Tap → Battery settings.
-struct BatteryRing: View {
-    @EnvironmentObject var state: NotchState
-    @ObservedObject private var battery = BatteryModel.shared
-    let shown: Bool
-
-    private var fraction: CGFloat { CGFloat(battery.percent) / 100 }
-
-    private var colors: [Color] {
-        if battery.isCharging || battery.isPluggedIn { return [Color.green.opacity(0.7), Color.green] }
-        if battery.percent <= 20 { return [DS.rose, Color.red] }
-        return [DS.blue, DS.violet, DS.rose]
-    }
-
-    private var caption: String {
-        if battery.isCharging { return "CHARGING" }
-        if battery.isPluggedIn { return "PLUGGED IN" }
-        return "BATTERY"
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Button {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension") {
-                    NSWorkspace.shared.open(url)
-                }
-                state.requestClose()
-            } label: {
-                ZStack {
-                    if battery.hasBattery {
-                        Circle().stroke(Color.white.opacity(0.10), lineWidth: 5)
-                        Circle()
-                            .trim(from: 0, to: shown ? max(0.02, fraction) : 0)
-                            .stroke(AngularGradient(colors: colors, center: .center,
-                                                    startAngle: .degrees(0),
-                                                    endAngle: .degrees(max(40, 360 * Double(fraction)))),
-                                    style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .shadow(color: (colors.last ?? DS.violet).opacity(0.6), radius: 5)
-                            .animation(.spring(duration: 1.0, bounce: 0.1).delay(0.5), value: shown)
-                        VStack(spacing: 1) {
-                            Text("\(battery.percent)")
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                            if battery.isCharging {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 8, weight: .bold))
-                                    .foregroundStyle(Color.green)
-                            }
-                        }
-                    } else {
-                        Image(systemName: "powerplug.fill")
-                            .font(.system(size: 20))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 62, height: 62)
-            }
-            .buttonStyle(HoverPressStyle(hoverScale: 1.06))
-            .accessibilityLabel("Battery \(battery.percent) percent. Open Battery settings.")
-            ZoneLabel(caption)
-        }
     }
 }

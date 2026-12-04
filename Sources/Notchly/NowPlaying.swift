@@ -1,0 +1,239 @@
+import AppKit
+import SwiftUI
+import CoreImage
+
+/// What is playing, in Apple Music or Spotify.
+///
+/// Metadata arrives instantly and needs no permission: both apps broadcast a distributed notification on
+/// every change. Artwork, the playback position and the transport commands use AppleScript, which asks
+/// for permission once (Automation). If you decline, the island still shows title and artist, and the
+/// buttons fall back to the system media keys.
+@MainActor
+final class NowPlayingModel: ObservableObject {
+    static let shared = NowPlayingModel()
+
+    enum Source: String {
+        case music, spotify
+        var appName: String { self == .music ? "Music" : "Spotify" }
+    }
+
+    struct Track: Equatable {
+        var title: String
+        var artist: String
+        var album: String
+        var source: Source
+        var duration: Double          // seconds, 0 when unknown
+    }
+
+    @Published private(set) var track: Track?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var artwork: NSImage?
+    @Published private(set) var accent: Color = DS.rose
+    @Published private(set) var hasPosition = false
+
+    /// Set by the controller: the position is only polled while the island is open.
+    var isOpen = false {
+        didSet { if oldValue != isOpen { updatePolling() } }
+    }
+
+    private var basePosition: Double = 0
+    private var baseDate = Date()
+    private var observers: [NSObjectProtocol] = []
+    private var pollTask: Task<Void, Never>?
+    private var artworkTask: Task<Void, Never>?
+
+    private init() {}
+
+    func start() {
+        guard observers.isEmpty else { return }
+        let center = DistributedNotificationCenter.default()
+        let sources: [(String, Source)] = [
+            ("com.apple.Music.playerInfo", .music),
+            ("com.spotify.client.PlaybackStateChanged", .spotify)
+        ]
+        for (name, source) in sources {
+            let token = center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] note in
+                let info = note.userInfo
+                MainActor.assumeIsolated { self?.handle(info, source: source) }
+            }
+            observers.append(token)
+        }
+    }
+
+    // MARK: Events
+
+    private func handle(_ info: [AnyHashable: Any]?, source: Source) {
+        guard let info else { return }
+        let playerState = (info["Player State"] as? String) ?? ""
+        switch playerState {
+        case "Playing", "Paused":
+            let title = (info["Name"] as? String) ?? ""
+            guard !title.isEmpty else { return }
+            let rawDuration = (info["Total Time"] as? NSNumber)?.doubleValue
+                ?? (info["Duration"] as? NSNumber)?.doubleValue ?? 0
+            let new = Track(title: title,
+                            artist: (info["Artist"] as? String) ?? "",
+                            album: (info["Album"] as? String) ?? "",
+                            source: source,
+                            duration: rawDuration / 1000)          // both apps report milliseconds
+            let changed = track?.title != new.title || track?.artist != new.artist || track?.source != new.source
+
+            if playerState == "Paused", isPlaying { setPosition(livePosition(at: Date())) }   // freeze the bar
+            track = new
+            isPlaying = (playerState == "Playing")
+            if let position = (info["Playback Position"] as? NSNumber)?.doubleValue {
+                setPosition(position)                                                        // Spotify tells us
+            } else if changed {
+                basePosition = 0
+                baseDate = Date()
+                hasPosition = false                                                          // Music: polled later
+            }
+            if changed { loadArtwork(for: new) }
+            updatePolling()
+        case "Stopped":
+            if track?.source == source {
+                track = nil
+                artwork = nil
+                isPlaying = false
+                hasPosition = false
+                updatePolling()
+            }
+        default:
+            break
+        }
+    }
+
+    private func setPosition(_ seconds: Double) {
+        basePosition = max(0, seconds)
+        baseDate = Date()
+        if !hasPosition { hasPosition = true }
+    }
+
+    /// The playback position, extrapolated between polls so the bar moves smoothly.
+    func livePosition(at date: Date) -> Double {
+        let p = isPlaying ? basePosition + date.timeIntervalSince(baseDate) : basePosition
+        let d = track?.duration ?? 0
+        return d > 0 ? min(p, d) : p
+    }
+
+    // MARK: Polling and artwork
+
+    private func updatePolling() {
+        pollTask?.cancel()
+        guard isOpen, isPlaying, let source = track?.source else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let position = await Self.position(for: source) { self?.setPosition(position) }
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+        }
+    }
+
+    private func loadArtwork(for t: Track) {
+        artworkTask?.cancel()
+        artwork = nil
+        artworkTask = Task { [weak self] in
+            let image = await Self.fetchArtwork(source: t.source)
+            guard !Task.isCancelled, let self, self.track?.title == t.title else { return }
+            self.artwork = image
+            if let image { self.accent = Self.accentColor(of: image) }
+        }
+    }
+
+    // MARK: Commands
+
+    enum Command: String {
+        case playPause = "playpause"
+        case next = "next track"
+        case previous = "previous track"
+    }
+
+    /// Talks to the app that is playing; falls back to the system media keys.
+    func send(_ key: MediaKey) {
+        guard let source = track?.source else { MediaKey.send(key); return }
+        let command: Command = key == .playPause ? .playPause : (key == .next ? .next : .previous)
+        Task {
+            let result = await Self.osascript("tell application \"\(source.appName)\" to \(command.rawValue)")
+            if result == nil { MediaKey.send(key) }
+        }
+    }
+
+    // MARK: AppleScript (off the main thread)
+
+    nonisolated static func osascript(_ source: String) async -> String? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                process.arguments = ["-e", source]
+                let out = Pipe()
+                process.standardOutput = out
+                process.standardError = Pipe()
+                do { try process.run() } catch { continuation.resume(returning: nil); return }
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                guard process.terminationStatus == 0 else { continuation.resume(returning: nil); return }
+                continuation.resume(returning: String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+    }
+
+    nonisolated static func position(for source: Source) async -> Double? {
+        let script = "if application \"\(source.appName)\" is running then tell application \"\(source.appName)\" to return player position as string"
+        guard let text = await osascript(script) else { return nil }
+        return Double(text.replacingOccurrences(of: ",", with: "."))      // some locales print a comma
+    }
+
+    nonisolated static func fetchArtwork(source: Source) async -> NSImage? {
+        switch source {
+        case .spotify:
+            let script = "if application \"Spotify\" is running then tell application \"Spotify\" to return artwork url of current track"
+            guard let text = await osascript(script),
+                  let url = URL(string: text), url.scheme?.hasPrefix("http") == true,
+                  let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+            return NSImage(data: data)
+        case .music:
+            let path = NSTemporaryDirectory() + "notchly-artwork"
+            let script = """
+            if application "Music" is running then
+              tell application "Music"
+                try
+                  set artData to data of artwork 1 of current track
+                  set f to open for access POSIX file "\(path)" with write permission
+                  set eof f to 0
+                  write artData to f
+                  close access f
+                  return "ok"
+                on error
+                  try
+                    close access POSIX file "\(path)"
+                  end try
+                  return "error"
+                end try
+              end tell
+            end if
+            return "none"
+            """
+            guard await osascript(script) == "ok" else { return nil }
+            return NSImage(contentsOfFile: path)
+        }
+    }
+
+    /// A vivid colour taken from the artwork (average, then a little more saturation).
+    nonisolated static func accentColor(of image: NSImage) -> Color {
+        guard let tiff = image.tiffRepresentation, let input = CIImage(data: tiff),
+              let filter = CIFilter(name: "CIAreaAverage",
+                                    parameters: [kCIInputImageKey: input, kCIInputExtentKey: CIVector(cgRect: input.extent)]),
+              let output = filter.outputImage else { return DS.rose }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        CIContext().render(output, toBitmap: &pixel, rowBytes: 4,
+                           bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let color = NSColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255,
+                            blue: CGFloat(pixel[2]) / 255, alpha: 1)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return Color(hue: Double(h), saturation: Double(min(1, s * 1.25 + 0.1)), brightness: Double(max(0.75, b)))
+    }
+}

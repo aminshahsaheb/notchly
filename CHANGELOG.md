@@ -2,6 +2,16 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.2.0]
+
+The glass release.
+
+- **Glass surface** like Control Center: frosted blur, hairline specular edge, tiles inside the glass. The island's top stays pure black where it meets the notch and dissolves into the glass ("ink fade"). Settings → Surface switches back to pure black (Obsidian)
+- **Now playing** (Music, Spotify): artwork, title, progress, controls; artwork-tinted tile; waveform and artwork wings beside the closed notch
+- **Timer page**: three pages now (Home, Timer, Clipboard). The permanent clock and battery ring are gone from Home because the menu bar already shows them; the clock stays only as the idle fallback
+- Dynamic-Island-grade motion: width and height spring separately (stretch, then drop), continuous (superellipse) corners, press-squish on the island's surface, per-activity accent colours (timer amber, charging green), SF typography, compact content hugging the outer ends
+- The head is wider so three page icons fit; the minimum island height is 244
+
 ## [1.1.0]
 
 Inspired by the Dynamic Island's interaction grammar.

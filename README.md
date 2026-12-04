@@ -48,17 +48,18 @@ The Terminal command above avoids this prompt entirely.
 | Swipe, scroll or drag the app row | Scrolls with snapping and a soft bounce |
 | Click **Edit** | Icons wiggle — tap **−** to remove, **+** to add |
 | Click **⚙︎** on the island | Settings |
-| Tap the **time** | Opens the timer: pick a duration and it keeps running in the notch's wings |
-| Tap the **date** | Opens Calendar |
-| Tap the **battery ring** | Opens Battery settings |
+| Play something in **Music** or **Spotify** | The island shows it: artwork, title, progress and controls; a small waveform sits beside the closed notch |
+| Open the **Timer** page and pick a duration | It keeps running in the notch's wings after you leave; the island opens by itself when it ends |
+| Tap the **date** (idle clock) | Opens Calendar |
 | Click **📌** | Keeps the island open until you unpin it |
 | Swipe two fingers sideways | Switches page, following your fingers |
 | Swipe two fingers up | Folds the island away |
 
 ## What's inside
 
-- **A hero clock that does things** — tap the time for a timer, the date for Calendar; plus a battery ring and playback controls
-- **Live activities** — a running timer or a charger plug-in grows compact "wings" beside the closed notch, like the Dynamic Island, and the island opens by itself when the timer ends
+- **Glass, like Control Center** — a frosted island whose top stays pure black where it meets the notch and dissolves into the glass below. Prefer pure black? Settings → Surface → Obsidian
+- **Now playing** from Music and Spotify: artwork, title, progress, controls; the artwork's colour tints the tile
+- **Live activities** — a running timer, a charger plug-in or music grows compact "wings" beside the closed notch, like the Dynamic Island, and the island opens by itself when a timer ends
 - **Dock-style app row** — reflections, magnification, running indicators, launch bounce, editable
 - **Clipboard history** — opt-in, kept in memory only, never written to disk
 - **Cursor-aware light** — the black is polished obsidian; a highlight follows your pointer
@@ -77,7 +78,7 @@ cd notchly
 bash Scripts/build.sh --launch
 ```
 
-Needs macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`). No dependencies. How the code is organized: [`Docs/ARCHITECTURE.md`](Docs/ARCHITECTURE.md).
+Needs macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`). No dependencies. How the code is organized: [`Docs/ARCHITECTURE.md`](Docs/ARCHITECTURE.md). Design rules and the Dynamic Island mapping: [`Docs/DESIGN.md`](Docs/DESIGN.md).
 
 ## Requirements
 
@@ -85,7 +86,7 @@ macOS 14 Sonoma or newer · Apple silicon or Intel.
 
 ## Privacy
 
-No analytics, no accounts. The only network request is the version check against this repository's GitHub Releases. Clipboard history is off by default and never leaves memory.
+No analytics, no accounts. Network requests: the version check against this repository's GitHub Releases and, only if you use Spotify, the current cover image from Spotify's CDN. Music and Spotify metadata arrives through system notifications; artwork, progress and playback control use AppleScript, for which macOS asks your permission once (Automation). Decline it and the island still shows title and artist. Clipboard history is off by default and never leaves memory.
 
 ## Contributing
 

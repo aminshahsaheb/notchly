@@ -59,6 +59,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>Notchly reads the artwork and position of what is playing in Music and Spotify, and sends play, pause, next and previous.</string>
 </dict></plist>
 PLIST
 
