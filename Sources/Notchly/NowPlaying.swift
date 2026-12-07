@@ -36,6 +36,9 @@ final class NowPlayingModel: ObservableObject {
         didSet { if oldValue != isOpen { updatePolling() } }
     }
 
+    /// Called when a different track starts (the island's edge light flashes).
+    var onTrackChange: (() -> Void)?
+
     private var basePosition: Double = 0
     private var baseDate = Date()
     private var observers: [NSObjectProtocol] = []
@@ -88,7 +91,7 @@ final class NowPlayingModel: ObservableObject {
                 baseDate = Date()
                 hasPosition = false                                                          // Music: polled later
             }
-            if changed { loadArtwork(for: new) }
+            if changed { loadArtwork(for: new); onTrackChange?() }
             updatePolling()
         case "Stopped":
             if track?.source == source {

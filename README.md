@@ -57,9 +57,13 @@ The Terminal command above avoids this prompt entirely.
 
 ## What's inside
 
-- **Glass, like Control Center** — a frosted island whose top stays pure black where it meets the notch and dissolves into the glass below. Prefer pure black? Settings → Surface → Obsidian
+- **Glass, like Control Center** — three surfaces: **Frosted**, **Liquid Glass** (Apple's real macOS 26 material) and pure-black **Obsidian**. The island stays pure black where it meets the notch and dissolves into the glass below
+- **A smart edge light** — it takes its colour from what is happening: the artwork while music plays, amber for a timer, green while charging, otherwise the wallpaper behind the notch; it brightens where your cursor is and flashes on events
 - **Now playing** from Music and Spotify: artwork, title, progress, controls; the artwork's colour tints the tile
-- **Live activities** — a running timer, a charger plug-in or music grows compact "wings" beside the closed notch, like the Dynamic Island, and the island opens by itself when a timer ends
+- **Live activities** — a running timer, a charger plug-in or music grows compact "wings" beside the closed notch, like the Dynamic Island; a second activity splits off as a small bubble; the island opens by itself when a timer ends
+- **Shelf** — drag a file toward the notch, it opens and waits; drag it out later anywhere
+- **System** (optional page) — CPU, memory and network with live graphs
+- **Make it yours** — switch pages on or off, reorder the app dock, choose the surface and motion in Settings
 - **Dock-style app row** — reflections, magnification, running indicators, launch bounce, editable
 - **Clipboard history** — opt-in, kept in memory only, never written to disk
 - **Cursor-aware light** — the black is polished obsidian; a highlight follows your pointer

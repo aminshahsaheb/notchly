@@ -17,8 +17,10 @@ enum Defaults {
     static let peek = true
     static let surface = "glass"          // "glass" (frosted, like Control Center) or "obsidian" (pure black)
     static let musicWings = true
+    static let modules = "home,timer,shelf,clipboard"   // the pages that are switched on (add "system" for the monitor)
+    static let smartRim = true
     static let clipboard = false
-    static let keys = ["openWidth", "openHeight", "hoverDelay", "closeDelay", "haptics", "motion", "tab", "apps", "peek", "clipboard", "surface", "musicWings"]
+    static let keys = ["openWidth", "openHeight", "hoverDelay", "closeDelay", "haptics", "motion", "tab", "apps", "peek", "clipboard", "surface", "musicWings", "modules", "smartRim"]
 }
 
 @main

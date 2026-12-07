@@ -33,6 +33,10 @@ final class NotchState: ObservableObject {
     @Published var pageDrag: CGFloat = 0
     /// The island's own surface is being pressed (it squishes slightly, like a physical button).
     @Published var pressed = false
+    /// When something happens (track change, timer, charger) the edge light flashes.
+    @Published var pulseAt = Date.distantPast
+    /// Island-level two-finger swipes (set by the controller; scrolling rows pass theirs here).
+    var onPageScroll: (NSEvent) -> Bool = { _ in false }
     var requestClose: () -> Void = {}
 }
 
@@ -108,11 +112,15 @@ final class NotchController {
             MainActor.assumeIsolated { self?.mouseMoved() }
             return event
         }
-        // Two-finger swipes on the island: sideways switches pages, up closes it (see islandScroll).
-        _ = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            let consumed = MainActor.assumeIsolated { self?.islandScroll(event) ?? false }
-            return consumed ? nil : event
+        // Two-finger swipes on the island (received through AppKit hit-testing, see ScrollCatcher):
+        // sideways switches pages, up closes it.
+        state.onPageScroll = { [weak self] event in self?.islandScroll(event) ?? false }
+        // Dragging a file toward the notch opens the island on the Shelf.
+        _ = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fileDragMoved() }
         }
+        NowPlayingModel.shared.onTrackChange = { [weak self] in self?.state.pulseAt = Date() }
+        WallpaperPalette.shared.refresh()
         TimerModel.shared.onFinish = { [weak self] in self?.timerFinished() }
         BatteryModel.shared.onPlugIn = { [weak self] in self?.flashCharging() }
         NowPlayingModel.shared.start()
@@ -157,7 +165,8 @@ final class NotchController {
     private var hotRect: NSRect {
         guard let s = screen else { return .zero }
         // While a live activity shows wings beside the notch, hovering them opens the island too.
-        let extra: CGFloat = compactActive ? 2 * Metrics.wing : 0
+        let kinds = activeKinds(state: state, musicWings: (UserDefaults.standard.object(forKey: "musicWings") as? Bool) ?? Defaults.musicWings)
+        let extra: CGFloat = kinds.isEmpty ? 0 : 2 * Metrics.wing + (kinds.count > 1 ? 2 * (state.notch.height + 6) : 0)
         let w = state.notch.width + 16 + extra, h = state.notch.height
         return NSRect(x: s.frame.midX - w / 2, y: s.frame.maxY - h, width: w, height: h + 4)
     }
@@ -172,7 +181,7 @@ final class NotchController {
     private func insideOpen(_ p: NSPoint) -> Bool {
         guard let s = screen else { return false }
         let z = openSize, nh = state.notch.height
-        let headW = state.notch.width + Metrics.headExtra + 16
+        let headW = state.notch.width + NotchTab.headExtra + 16
         let head = NSRect(x: s.frame.midX - headW / 2, y: s.frame.maxY - nh - 16, width: headW, height: nh + 20)
         let body = NSRect(x: s.frame.midX - z.width / 2 - 8, y: s.frame.maxY - z.height - 10,
                           width: z.width + 16, height: z.height - nh - 12 + 10)
@@ -227,7 +236,9 @@ final class NotchController {
     private func set(_ open: Bool) {
         guard state.isOpen != open else { return }
         if open {
-            state.tab = NotchTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .home
+            let wanted = NotchTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .home
+            state.tab = NotchTab.enabled.contains(wanted) ? wanted : .home
+            WallpaperPalette.shared.refresh()
             state.heroMode = TimerModel.shared.isActive ? .timer : .clock
             let wantsHaptics = (UserDefaults.standard.object(forKey: "haptics") as? Bool) ?? Defaults.haptics
             if wantsHaptics {
@@ -253,6 +264,7 @@ final class NotchController {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         set(true)
         state.tab = .timer                                  // show the alert where it lives
+        state.pulseAt = Date()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
             guard let self else { return }
@@ -265,9 +277,22 @@ final class NotchController {
         guard !state.isOpen else { return }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         state.chargingFlash = true
+        state.pulseAt = Date()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3.5))
             self?.state.chargingFlash = false
+        }
+    }
+
+    // MARK: Dragging files toward the notch
+
+    /// Drag a file toward the notch and the island opens on the Shelf, ready for the drop.
+    private func fileDragMoved() {
+        guard !state.isOpen, NotchTab.enabled.contains(.shelf) else { return }
+        guard NSPasteboard(name: .drag).types?.contains(.fileURL) == true else { return }
+        if hotRect.insetBy(dx: -40, dy: -24).contains(NSEvent.mouseLocation) {
+            set(true)
+            state.tab = .shelf
         }
     }
 
@@ -283,12 +308,6 @@ final class NotchController {
             if e.momentumPhase == .ended || e.momentumPhase == .cancelled { swallowMomentum = false }
             return mine
         }
-        if let contentView = e.window?.contentView {
-            let p = e.locationInWindow
-            let point = CGPoint(x: p.x, y: contentView.bounds.height - p.y)
-            if ScrollEngine.zones.values.contains(where: { $0.contains(point) }) { return false }
-        }
-
         if gestureAxis == nil || e.phase == .began {
             gestureAxis = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? .horizontal : .vertical
             gestureAccum = 0
@@ -318,7 +337,7 @@ final class NotchController {
     }
 
     private func commitPageSwipe() {
-        let tabs = NotchTab.allCases
+        let tabs = NotchTab.enabled
         var target = state.tab
         if abs(state.pageDrag) > 60, let i = tabs.firstIndex(of: state.tab) {
             let next = state.pageDrag < 0 ? i + 1 : i - 1      // fingers moving left → next page

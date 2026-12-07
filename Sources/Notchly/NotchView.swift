@@ -2,21 +2,38 @@ import SwiftUI
 import AppKit
 
 enum NotchTab: String, CaseIterable, Identifiable {
-    case home, timer, clipboard
+    case home, timer, shelf, clipboard, system
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: return "Home"
         case .timer: return "Timer"
+        case .shelf: return "Shelf"
         case .clipboard: return "Clipboard"
+        case .system: return "System"
         }
     }
     var symbol: String {
         switch self {
         case .home: return "house.fill"
         case .timer: return "timer"
+        case .shelf: return "tray.fill"
         case .clipboard: return "doc.on.clipboard.fill"
+        case .system: return "cpu"
         }
+    }
+
+    /// The pages that are switched on in Settings (Home is always on).
+    static var enabled: [NotchTab] {
+        let raw = UserDefaults.standard.string(forKey: "modules") ?? Defaults.modules
+        let on = Set(raw.split(separator: ",").map(String.init))
+        return allCases.filter { $0 == .home || on.contains($0.rawValue) }
+    }
+
+    /// How much wider than the notch the head must be to hold the page icons beside the camera.
+    static var headExtra: CGFloat {
+        let n = CGFloat(enabled.count)
+        return 2 * (n * 26 + (n - 1) * 2 + 30)
     }
 }
 
@@ -185,29 +202,51 @@ struct IslandShape: Shape {
 /// Aurora rim light. The outline draws itself around the silhouette as it opens, then keeps
 /// slowly shifting hue. While closed it traces the hardware notch as the cursor gets close.
 struct RimLight: View {
+    @EnvironmentObject var sheen: SheenModel
     let shape: IslandShape
     let drawn: CGFloat
     let strength: CGFloat
-    var glassy = false
+    let palette: [Color]          // left, centre, right
+    let size: CGSize              // the island's frame, to aim the highlight at the cursor
+    let pulseAt: Date
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) / 9 * 360
-            // Glass: a white specular edge whose highlight slowly travels (like light on real glass).
-            // Obsidian: the aurora.
-            let colors: [Color] = glassy
-                ? [Color.white.opacity(0.95), Color.white.opacity(0.30), Color.white.opacity(0.70), Color.white.opacity(0.30), Color.white.opacity(0.95)]
-                : [DS.blue, DS.violet, DS.rose, DS.violet, DS.blue]
-            let grad = AngularGradient(colors: colors, center: .center, angle: .degrees(phase))
+            let p = palette.count >= 3 ? palette : [Color.white, Color.white, Color.white]
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            let breathe = 0.84 + 0.16 * sin(t * 0.9)                       // the light slowly breathes
+            let since = ctx.date.timeIntervalSince(pulseAt)
+            let pulse = since < 2.5 ? exp(-since * 2.2) : 0                // a flash on events, decaying
+            let drift = sin(t * 0.35) * 14
+            // Angular gradients start at 3 o'clock and run clockwise: right, bottom, left, top, right.
+            let base = AngularGradient(colors: [p[2], p[1], p[0], p[1], p[2]], center: .center, angle: .degrees(drift))
+            // A bright wedge that points at the cursor: the edge lights up where you are.
+            let active = sheen.point.x > -100
+            let aim = atan2(Double(sheen.point.y - size.height / 2), Double(sheen.point.x - size.width / 2)) * 180 / .pi
+            let hot = AngularGradient(stops: [
+                .init(color: Color.white.opacity(0), location: 0),
+                .init(color: Color.white.opacity(0.95), location: 0.06),
+                .init(color: Color.white.opacity(0), location: 0.12),
+                .init(color: Color.white.opacity(0), location: 1)
+            ], center: .center, angle: .degrees(aim - 21))
             ZStack {
                 shape.trim(from: 0, to: drawn)
-                    .stroke(grad, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .stroke(base, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .blur(radius: 9)
-                    .opacity(glassy ? 0.22 : 0.6)
+                    .opacity(0.38)
                 shape.trim(from: 0, to: drawn)
-                    .stroke(grad, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                    .stroke(base, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                    .opacity(0.85)
+                shape.trim(from: 0, to: drawn)
+                    .stroke(hot, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .blur(radius: 1.2)
+                    .opacity(active ? 0.9 : 0)
+                shape.trim(from: 0, to: drawn)
+                    .stroke(base, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .blur(radius: 6)
+                    .opacity(pulse)
             }
-            .opacity(strength)
+            .opacity(strength * breathe)
         }
         .allowsHitTesting(false)
     }
@@ -490,37 +529,58 @@ extension View {
 enum Metrics {
     /// Width of each "wing" the notch grows beside itself while a live activity is running.
     static let wing: CGFloat = 66
-    /// How much wider than the notch the island's head is: room for the tab icons on both sides.
-    static let headExtra: CGFloat = 232
 }
 
 struct NotchRoot: View {
     @EnvironmentObject var state: NotchState
     @ObservedObject private var timer = TimerModel.shared
     @ObservedObject private var music = NowPlayingModel.shared
+    @ObservedObject private var wallpaper = WallpaperPalette.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("openWidth") private var storedWidth = Defaults.openWidth
     @AppStorage("openHeight") private var storedHeight = Defaults.openHeight
     @AppStorage("motion") private var motionRaw = Defaults.motion
     @AppStorage("surface") private var surfaceRaw = Defaults.surface
     @AppStorage("musicWings") private var musicWings = Defaults.musicWings
+    @AppStorage("modules") private var modules = Defaults.modules
+    @AppStorage("smartRim") private var smartRim = Defaults.smartRim
     // Never smaller than the layout needs, whatever an older version saved.
     private var openWidth: CGFloat { CGFloat(max(storedWidth, Defaults.minWidth)) }
     private var openHeight: CGFloat { CGFloat(max(storedHeight, Defaults.minHeight)) }
     private var motion: Motion { Motion(rawValue: motionRaw) ?? .smooth }
     private var glass: Bool { surfaceRaw != "obsidian" }
+    private var liquid: Bool { surfaceRaw == "liquid" }
     // Width and height progress are animated separately (see Motion.width / Motion.height).
     @State private var wProgress: CGFloat = 0
     @State private var hProgress: CGFloat = 0
 
+    /// The glass itself. "Liquid Glass" is the real macOS 26 material, used when this build was made with
+    /// Xcode 26 and the Mac runs macOS 26; everything else gets the frosted blur.
+    @ViewBuilder
+    private func glassBody(_ island: IslandShape) -> some View {
+        #if compiler(>=6.2)
+        if liquid, #available(macOS 26.0, *) {
+            Color.clear
+                .frame(width: openWidth, height: openHeight)
+                .glassEffect(.regular, in: island)
+        } else {
+            VisualEffect()
+        }
+        #else
+        VisualEffect()
+        #endif
+    }
+
     var body: some View {
+        let _ = modules                                   // re-evaluate when pages are switched on or off
         let open = state.isOpen
-        // Compact state (like the Dynamic Island): while a live activity runs, the closed notch grows wings.
-        let compact = !open && (timer.isActive || timer.phase == .finished || state.chargingFlash
-                                || (musicWings && music.isPlaying))
+        // Compact state (like the Dynamic Island): while a live activity runs, the closed notch grows wings;
+        // a second activity splits off as a small bubble.
+        let kinds: [ActivityKind] = open ? [] : activeKinds(state: state, musicWings: musicWings)
+        let compact = !kinds.isEmpty
         let island = IslandShape(w: wProgress, t: hProgress, c: compact ? 1 : 0,
                                  notchW: state.notch.width, notchH: state.notch.height,
-                                 headW: state.notch.width + Metrics.headExtra, bodyW: openWidth,
+                                 headW: state.notch.width + NotchTab.headExtra, bodyW: openWidth,
                                  height: openHeight, sag: 12, wing: Metrics.wing)
         // Closed on a notched Mac with nothing going on: draw NOTHING, the hardware notch is already black.
         let visible: CGFloat = (open || compact) ? 1 : (state.hasNotch ? 0 : state.glow)
@@ -534,6 +594,11 @@ struct NotchRoot: View {
                 .init(color: Color.white.opacity(0.14), location: 1)
             ], startPoint: .top, endPoint: .bottom)
             : LinearGradient(colors: [Color.white.opacity(0.12), Color.clear], startPoint: .top, endPoint: .bottom)
+        // The edge light is smart: music → artwork colour, timer → amber, charging → green, else the wallpaper.
+        let palette: [Color] = smartRim
+            ? RimPalette.colors(timer: timer, charging: state.chargingFlash, music: music, wallpaper: wallpaper.colors)
+            : [Color.white, Color.white, Color.white]
+        let rimKey = smartRim ? RimPalette.key(timer: timer, charging: state.chargingFlash, music: music) : "neutral"
 
         ZStack(alignment: .top) {
             ZStack(alignment: .top) {
@@ -541,8 +606,8 @@ struct NotchRoot: View {
                 Color.black
                 if glass {
                     ZStack {
-                        VisualEffect()
-                        Color.black.opacity(0.20)                  // contrast scrim, like Control Center in dark mode
+                        glassBody(island)
+                        Color.black.opacity(liquid ? 0.10 : 0.20)      // contrast scrim, like Control Center in dark mode
                         LinearGradient(colors: [Color.white.opacity(0.10), Color.clear],
                                        startPoint: .top, endPoint: .center)
                         InkFade(headH: state.notch.height, total: openHeight)
@@ -557,13 +622,15 @@ struct NotchRoot: View {
                         .mask(LinearGradient(colors: [Color.clear, Color.white],
                                              startPoint: UnitPoint(x: 0.5, y: 0.25), endPoint: UnitPoint(x: 0.5, y: 0.7)))
                 }
-                if compact {
-                    CompactWings()
+                if compact, let first = kinds.first {
+                    CompactWings(kind: first)
                         .frame(width: state.notch.width + 2 * Metrics.wing, height: state.notch.height)
                         .frame(maxHeight: .infinity, alignment: .top)
                         .transition(.opacity)
                 }
                 if open {
+                    // Two-finger swipes anywhere on the island (rows that scroll take theirs first).
+                    ScrollCatcher { state.onPageScroll($0) }
                     // Pressing the island's own surface squishes it like a physical button (buttons keep their taps).
                     Color.clear
                         .contentShape(Rectangle())
@@ -584,17 +651,27 @@ struct NotchRoot: View {
                             switch state.tab {
                             case .home: HomeSurface(width: openWidth, height: openHeight)
                             case .timer: TimerSurface(width: openWidth, height: openHeight)
+                            case .shelf: ShelfSurface(width: openWidth, height: openHeight)
                             case .clipboard: ClipboardSurface(width: openWidth, height: openHeight)
+                            case .system: SystemSurface(width: openWidth, height: openHeight)
                             }
                         }
                         .id(state.tab)
                         .transition(.blurScale)
                     }
+                    .environment(\.pageScroll, { state.onPageScroll($0) })
                     .offset(x: state.pageDrag * 0.5)
                     .opacity(1 - Double(min(abs(state.pageDrag), 160)) / 360)
                     .transition(.opacity.animation(.easeOut(duration: 0.12)))
                     HeadBar()
                         .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.1)))
+                }
+                // Real glass has a soft bright bevel just inside its edge (light bending at the rim).
+                if glass && !liquid {
+                    island.stroke(Color.white.opacity(0.13), lineWidth: 9)
+                        .blur(radius: 5)
+                        .opacity(glassAmount)
+                        .allowsHitTesting(false)
                 }
                 // Inner bevel: a hairline of light on the inside of the edge makes the slab feel physical.
                 island.stroke(bevel, lineWidth: glass ? 1.4 : 1.5)
@@ -607,8 +684,19 @@ struct NotchRoot: View {
             .opacity(visible)
 
             if open || state.glow > 0 {
-                RimLight(shape: island, drawn: open ? 1 : state.glow, strength: open ? 1 : state.glow, glassy: glass)
+                RimLight(shape: island, drawn: open ? 1 : state.glow, strength: open ? 1 : state.glow,
+                         palette: palette, size: CGSize(width: openWidth, height: openHeight), pulseAt: state.pulseAt)
+                    .id(rimKey)
+                    .transition(.opacity)
                     .frame(width: openWidth, height: openHeight, alignment: .top)
+            }
+
+            // The Dynamic Island's "minimal" state: a second activity splits off as a small bubble.
+            if kinds.count > 1 {
+                ActivityBubble(kind: kinds[1])
+                    .frame(width: state.notch.height, height: state.notch.height)
+                    .offset(x: state.notch.width / 2 + Metrics.wing + 6 + state.notch.height / 2)
+                    .transition(.scale(scale: 0.2, anchor: .leading).combined(with: .opacity))
             }
         }
         .scaleEffect(state.pressed ? 0.988 : 1, anchor: .top)
@@ -617,6 +705,8 @@ struct NotchRoot: View {
         // Order matters: the nearer modifier wins when both values change together (compact → open).
         .animation(open ? motion.open(reduced: reduceMotion) : motion.close(reduced: reduceMotion), value: open)
         .animation(.spring(duration: 0.5, bounce: 0.28), value: compact)
+        .animation(.spring(duration: 0.5, bounce: 0.3), value: kinds.count)
+        .animation(.easeInOut(duration: 0.6), value: rimKey)
         .animation(.easeOut(duration: 0.18), value: state.glow)
         .onChange(of: state.isOpen) { _, nowOpen in
             withAnimation(motion.width(opening: nowOpen, reduced: reduceMotion)) { wProgress = nowOpen ? 1 : 0 }
@@ -627,15 +717,17 @@ struct NotchRoot: View {
     }
 }
 
-/// Three pages on the left of the camera; pin and settings on the right. The selection capsule glides.
+/// The pages you switched on, left of the camera; pin and settings right of it. The selection capsule glides.
 struct HeadBar: View {
     @EnvironmentObject var state: NotchState
     @ObservedObject private var updater = Updater.shared
+    @AppStorage("modules") private var modules = Defaults.modules
     @Namespace private var ns
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(NotchTab.allCases) { t in
+        let _ = modules
+        HStack(spacing: 2) {
+            ForEach(NotchTab.enabled) { t in
                 let selected = state.tab == t
                 Button {
                     guard state.tab != t else { return }
@@ -643,8 +735,8 @@ struct HeadBar: View {
                     withAnimation(.spring(duration: 0.38, bounce: 0.25)) { state.tab = t }
                 } label: {
                     Image(systemName: t.symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 30, height: 24)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .frame(width: 26, height: 24)
                         .foregroundStyle(selected ? Color.white : Color.white.opacity(0.5))
                         .background {
                             if selected {
@@ -669,7 +761,7 @@ struct HeadBar: View {
                 Image(systemName: state.pinned ? "pin.fill" : "pin")
                     .font(.system(size: 12, weight: .semibold))
                     .rotationEffect(.degrees(state.pinned ? 0 : 35))
-                    .frame(width: 30, height: 24)
+                    .frame(width: 26, height: 24)
                     .foregroundStyle(state.pinned ? Color.white : Color.white.opacity(0.5))
                     .background {
                         if state.pinned { Capsule().fill(Color.white.opacity(0.2)) }
@@ -681,8 +773,8 @@ struct HeadBar: View {
 
             Button { state.requestClose(); SettingsWindow.show() } label: {
                 Image(systemName: "gearshape.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 30, height: 24)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .frame(width: 26, height: 24)
                     .foregroundStyle(Color.white.opacity(0.5))
                     .contentShape(Capsule())
                     // A glowing dot when an update is waiting.
@@ -692,7 +784,7 @@ struct HeadBar: View {
                                 .fill(DS.rose)
                                 .frame(width: 7, height: 7)
                                 .shadow(color: DS.rose.opacity(0.9), radius: 4)
-                                .offset(x: -2, y: 1)
+                                .offset(x: -1, y: 1)
                         }
                     }
             }
@@ -700,7 +792,7 @@ struct HeadBar: View {
             .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16)
-        .frame(width: state.notch.width + Metrics.headExtra, height: state.notch.height)
+        .frame(width: state.notch.width + NotchTab.headExtra, height: state.notch.height)
     }
 }
 
@@ -779,8 +871,8 @@ struct DockTier: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HScroller(centered: true, pitch: 62, showsThumb: true) {
-                HStack(spacing: 14) {
+            HScroller(centered: true, pitch: 84, showsThumb: true) {
+                HStack(spacing: 36) {
                     ForEach(Array(ids.enumerated()), id: \.element) { i, id in
                         AppButton(id: id, editing: editing) { remove(id) }
                             .modifier(Fisheye(index: i))
@@ -791,7 +883,7 @@ struct DockTier: View {
                         .modifier(Fisheye(index: ids.count))
                         .pop(shown, index: dist(ids.count), base: 0.42)
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 20)
             }
             .frame(height: 62)
             .overlay(alignment: .top) { FloorLine().offset(y: 47) }
@@ -956,7 +1048,7 @@ struct ClipboardSurface: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: state.notch.height + 10)
+            Spacer().frame(height: state.notch.height + 8)
             HStack {
                 ZoneLabel("CLIPBOARD")
                 Spacer()
@@ -966,9 +1058,8 @@ struct ClipboardSurface: View {
                     }
                 }
             }
-            .padding(.horizontal, 28)
-            .frame(height: 18)
-            FloorLine().padding(.top, 8)
+            .frame(width: 380)
+            Spacer().frame(height: 14)
             Group {
                 if !enabled {
                     VStack(spacing: 10) {
@@ -989,24 +1080,22 @@ struct ClipboardSurface: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
-                    HScroller(centered: true) {
+                    HScroller(centered: true, pitch: 160) {
                         HStack(spacing: 12) {
                             ForEach(Array(store.items.enumerated()), id: \.element) { i, s in
                                 clip(s).pop(shown, index: i)
                             }
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 20)
                     }
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 110)
-            .padding(.top, 8)
+            .frame(width: 580, height: 118)
+            .tile()
+            .reveal(shown, delay: 0.18)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 34)
         .frame(width: width, height: height, alignment: .top)
-        .reveal(shown, delay: 0.18)
         .onAppear { shown = true }
     }
 
@@ -1022,9 +1111,9 @@ struct ClipboardSurface: View {
         } label: {
             Text(s)
                 .font(.system(size: 11.5))
-                .lineLimit(5)
+                .lineLimit(4)
                 .multilineTextAlignment(.leading)
-                .frame(width: 140, height: 80, alignment: .topLeading)
+                .frame(width: 128, height: 70, alignment: .topLeading)
                 .padding(10)
                 .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)

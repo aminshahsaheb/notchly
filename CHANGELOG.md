@@ -2,6 +2,16 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.3.0]
+
+- **Smart edge light:** colour follows what is happening (music artwork, amber timer, green charging, otherwise the wallpaper behind the notch); a highlight follows the cursor; the light breathes and flashes on events. Settings → Smart edge light
+- **Scrolling rebuilt:** scroll events are received through AppKit hit-testing (works while the panel is not the key window), the dock has wide spacing so there is always something to scroll, chevron buttons, click-and-drag, snapping and elastic edges. Two-finger sideways swipes switch pages, up folds the island
+- **Liquid Glass surface:** the real macOS 26 material (when built with Xcode 26 and run on macOS 26); Frosted gets a Fresnel bevel and a contrast scrim
+- **Shelf page:** drop files on the notch, drag them out later; dragging a file near the notch opens it
+- **System page** (optional): CPU, memory, network
+- **Pages are personal:** Settings → Pages switches each one on or off; the head adapts
+- Two live activities at once: the second splits off as a bubble beside the wings
+
 ## [1.2.0]
 
 The glass release.

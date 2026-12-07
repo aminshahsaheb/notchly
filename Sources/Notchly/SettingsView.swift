@@ -15,6 +15,8 @@ struct SettingsView: View {
     @AppStorage("apps") private var apps = Defaults.apps
     @AppStorage("surface") private var surface = Defaults.surface
     @AppStorage("musicWings") private var musicWings = Defaults.musicWings
+    @AppStorage("smartRim") private var smartRim = Defaults.smartRim
+    @AppStorage("modules") private var modules = Defaults.modules
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
     private var appIDs: [String] { apps.split(separator: ",").map(String.init) }
@@ -28,7 +30,7 @@ struct SettingsView: View {
                 Toggle("Notch lights up as you approach", isOn: $peek)
                 Toggle("Show music beside the notch while it plays", isOn: $musicWings)
                 Picker("Opens on", selection: $tab) {
-                    ForEach(NotchTab.allCases) { Text($0.title).tag($0.rawValue) }
+                    ForEach(NotchTab.enabled) { Text($0.title).tag($0.rawValue) }
                 }
             }
             Section("Appearance") {
@@ -37,12 +39,25 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Picker("Surface", selection: $surface) {
-                    Text("Glass").tag("glass")
+                    Text("Frosted").tag("glass")
+                    Text("Liquid Glass").tag("liquid")
                     Text("Obsidian").tag("obsidian")
                 }
                 .pickerStyle(.segmented)
+                Text("Liquid Glass is Apple's real macOS 26 material and falls back to Frosted on older systems.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Smart edge light (follows music, timer, charging and your wallpaper)", isOn: $smartRim)
                 slider("Width", $width, 600...800, "pt")
                 slider("Height", $height, 244...320, "pt")
+            }
+            Section("Pages") {
+                ForEach(NotchTab.allCases.filter { $0 != .home }) { tab in
+                    Toggle(tab.title, isOn: pageBinding(tab))
+                }
+                Text("Home is always on. Swipe sideways with two fingers to move between pages.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Apps in the notch") {
                 ForEach(Array(appIDs.enumerated()), id: \.element) { i, id in
@@ -116,6 +131,16 @@ struct SettingsView: View {
         case .idle:
             EmptyView()
         }
+    }
+
+    private func pageBinding(_ tab: NotchTab) -> Binding<Bool> {
+        Binding(
+            get: { Set(modules.split(separator: ",").map(String.init)).contains(tab.rawValue) },
+            set: { on in
+                var set = Set(modules.split(separator: ",").map(String.init))
+                if on { set.insert(tab.rawValue) } else { set.remove(tab.rawValue) }
+                modules = NotchTab.allCases.filter { $0 == .home || set.contains($0.rawValue) }.map(\.rawValue).joined(separator: ",")
+            })
     }
 
     private func appURL(_ id: String) -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) }

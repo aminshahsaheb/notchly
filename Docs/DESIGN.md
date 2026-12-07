@@ -32,3 +32,29 @@ Deliberately different: on the Mac the island hangs from the top edge instead of
 ## Tokens
 
 `DS` in `NotchView.swift`: the palette (`blue`, `violet`, `rose`, `amber`, `green`) and `Springs.press`. `Metrics`: `wing` (compact wing width) and `headExtra` (how much wider than the notch the head is). `Motion`: the open and close springs.
+
+## Dynamic Island data
+
+What the numbers are based on: public documentation (✔) and widely published measurements or my own estimates (≈). I could not watch videos or measure a device, so ≈ values are the first thing to tune.
+
+| Property | Dynamic Island (iPhone 14 Pro → 16 Pro) | Notchly |
+| --- | --- | --- |
+| Idle pill | ≈ 126 × 37 pt, 11 pt from the top | The hardware notch itself (≈ 190 × 32 pt) |
+| Expanded height | ✔ up to 160 pt | `Defaults.minHeight` 244 (the Mac has more room) |
+| Compact wings | ≈ 60 pt each side | `Metrics.wing` 66 |
+| Minimal bubble | ≈ 37 pt circle | Notch height (32 pt) |
+| Expanded corner radius | ≈ 44 pt (display radius ≈ 55 − 11 margin) | 38 pt, tiles 24 pt (38 − 14) |
+| Open spring | ≈ response 0.4–0.55 s, damping 0.7–0.85 | `Motion.width/height` (response 0.42 / 0.52, damping 0.74 / 0.78) |
+| Content change | blur + scale + fade, ≈ 0.2–0.3 s | `blurScale` transition |
+| Alert | expands by itself for a few seconds, light haptic | timer end opens the island; charger flashes the wings |
+
+## Glass, and what was learned from Liquid Glass on the web
+
+Projects such as [glisse](https://github.com/0kzh/glisse) recreate iOS 26 Liquid Glass in the browser by combining blur and saturation, an edge refraction map, and a specular highlight on a bevelled rim. A Mac app can't read the pixels behind its window, so Notchly takes two routes:
+
+- **Liquid Glass (macOS 26):** Apple's real material through `glassEffect`, used when the build was made with Xcode 26 and the Mac runs macOS 26.
+- **Frosted (everything else):** a behind-window blur plus a contrast scrim, a soft Fresnel bevel just inside the edge, a hairline specular line, and `InkFade` to join the black notch.
+
+## Edge light
+
+The edge light is information, not decoration: music → the artwork's colour, timer → amber, charging → green, otherwise the wallpaper behind the notch (three colours from its top strip, matched left / centre / right). A bright wedge points at the cursor, the light breathes slowly and flashes on events. Settings → Smart edge light turns it neutral.

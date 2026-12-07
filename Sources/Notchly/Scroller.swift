@@ -1,48 +1,73 @@
 import SwiftUI
 import AppKit
 
-/// Drives a horizontal scroller. It listens to scroll events itself (so it works while the panel is
-/// not the key window), accepts vertical swipes and mouse wheels too, snaps to whole icons with a
-/// spring, bounces at the edges, and supports click-and-drag.
+// MARK: Receiving scroll events
+
+/// A transparent AppKit view that receives scroll events for exactly the area it covers. AppKit's own
+/// hit-testing decides which view is under the pointer, so it works while the panel is not the key window
+/// and several scrollers can overlap without fighting. It ignores every other kind of event, so clicks
+/// pass straight through it.
+final class ScrollCatchView: NSView {
+    var onScroll: ((NSEvent) -> Bool)?
+
+    override var acceptsFirstResponder: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard NSApp.currentEvent?.type == .scrollWheel else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if onScroll?(event) != true { super.scrollWheel(with: event) }
+    }
+}
+
+struct ScrollCatcher: NSViewRepresentable {
+    let onScroll: (NSEvent) -> Bool
+
+    func makeNSView(context: Context) -> ScrollCatchView {
+        let v = ScrollCatchView()
+        v.onScroll = onScroll
+        return v
+    }
+
+    func updateNSView(_ v: ScrollCatchView, context: Context) { v.onScroll = onScroll }
+}
+
+/// What a scroller does with an event it cannot use itself (e.g. everything fits): hand it to the island
+/// so it can become a page swipe.
+private struct PageScrollKey: EnvironmentKey {
+    static let defaultValue: (NSEvent) -> Bool = { _ in false }
+}
+
+extension EnvironmentValues {
+    var pageScroll: (NSEvent) -> Bool {
+        get { self[PageScrollKey.self] }
+        set { self[PageScrollKey.self] = newValue }
+    }
+}
+
+// MARK: Engine
+
+/// Drives a horizontal scroller: trackpad swipes on either axis, mouse wheels (one item per notch),
+/// click-and-drag, spring snapping to whole items, and elastic edges.
 @MainActor
 final class ScrollEngine: ObservableObject {
     @Published var offset: CGFloat = 0
-    @Published var contentW: CGFloat = 0 { didSet { syncZone() } }
-    @Published var viewW: CGFloat = 0 { didSet { syncZone() } }
+    @Published var contentW: CGFloat = 0
+    @Published var viewW: CGFloat = 0
     @Published var centered = false
     @Published var pitch: CGFloat = 0
-    var frame: CGRect = .zero { didSet { syncZone() } }   // in the window's top-left coordinate space
-    /// Frames of every row that can currently scroll; island-level swipes ignore them.
-    static var zones: [ObjectIdentifier: CGRect] = [:]
-    var hovering = false
     var dragMoved = false              // true while/just after a drag, so a drag never launches an app
-    private var monitor: Any?
     private var dragStart: CGFloat?
     private var settleTask: Task<Void, Never>?
 
     var maxOffset: CGFloat { max(0, contentW - viewW) }
     var pad: CGFloat { centered ? max(0, (viewW - contentW) / 2) : 0 }
+    var canScrollBack: Bool { offset > 2 }
+    var canScrollForward: Bool { offset < maxOffset - 2 }
 
-    func start() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
-            return consumed ? nil : event
-        }
-    }
-
-    func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        settleTask?.cancel()
-        ScrollEngine.zones[ObjectIdentifier(self)] = nil
-    }
-
-    private func syncZone() {
-        ScrollEngine.zones[ObjectIdentifier(self)] = maxOffset > 0 ? frame : nil
-    }
-
-    /// Nearest icon boundary (or the very end), within the scrollable range.
+    /// Nearest item boundary (or the very end), within the scrollable range.
     func snapped(_ x: CGFloat) -> CGFloat {
         let c = min(max(x, 0), maxOffset)
         guard pitch > 0 else { return c }
@@ -65,17 +90,16 @@ final class ScrollEngine: ObservableObject {
         }
     }
 
-    // MARK: Trackpad / mouse wheel
-
-    private func isOver(_ e: NSEvent) -> Bool {
-        if hovering { return true }
-        guard let cv = e.window?.contentView else { return false }
-        let p = e.locationInWindow
-        return frame.contains(CGPoint(x: p.x, y: cv.bounds.height - p.y))
+    /// Scroll by whole items (used by the chevron buttons).
+    func nudge(_ items: Int) {
+        let unit = pitch > 0 ? pitch : 80
+        let target = snapped(offset + CGFloat(items) * unit)
+        withAnimation(.spring(duration: 0.5, bounce: 0.18)) { offset = target }
     }
 
-    private func handle(_ e: NSEvent) -> Bool {
-        guard maxOffset > 0, isOver(e) else { return false }
+    /// Returns true when the event was used.
+    func handle(_ e: NSEvent) -> Bool {
+        guard maxOffset > 0 else { return false }
         // Either axis scrolls it (a vertical swipe or a plain mouse wheel moves the row sideways).
         let raw = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
         if e.hasPreciseScrollingDeltas {
@@ -90,13 +114,11 @@ final class ScrollEngine: ObservableObject {
             settleTask?.cancel()
             let unit = pitch > 0 ? pitch : 40
             let base = (offset / unit).rounded() * unit
-            let target = snapped(base + (raw > 0 ? -unit : unit))    // one icon per wheel notch
+            let target = snapped(base + (raw > 0 ? -unit : unit))    // one item per wheel notch
             withAnimation(.spring(duration: 0.38, bounce: 0.12)) { offset = target }
         }
         return true
     }
-
-    // MARK: Click-and-drag
 
     func drag(_ dx: CGFloat) {
         settleTask?.cancel()
@@ -128,22 +150,29 @@ struct VExpanded: Shape {
     }
 }
 
+// MARK: View
+
 struct HScroller<Content: View>: View {
     @StateObject private var engine = ScrollEngine()
+    @Environment(\.pageScroll) private var pageScroll
     let centered: Bool
     let pitch: CGFloat
     let showsThumb: Bool
+    let dragScrolls: Bool
     let content: Content
-    init(centered: Bool = false, pitch: CGFloat = 0, showsThumb: Bool = false, @ViewBuilder content: () -> Content) {
+
+    init(centered: Bool = false, pitch: CGFloat = 0, showsThumb: Bool = false, dragScrolls: Bool = true,
+         @ViewBuilder content: () -> Content) {
         self.centered = centered
         self.pitch = pitch
         self.showsThumb = showsThumb
+        self.dragScrolls = dragScrolls
         self.content = content()
     }
 
     var body: some View {
-        let fadeLeft = engine.offset > 2
-        let fadeRight = engine.offset < engine.maxOffset - 2
+        let fadeLeft = engine.canScrollBack
+        let fadeRight = engine.canScrollForward
         content
             .environmentObject(engine)
             .fixedSize()
@@ -156,13 +185,11 @@ struct HScroller<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(GeometryReader { g in
                 Color.clear
-                    .onAppear {
-                        engine.viewW = g.size.width
-                        engine.frame = g.frame(in: .global)
-                    }
+                    .onAppear { engine.viewW = g.size.width }
                     .onChange(of: g.size.width) { _, w in engine.viewW = w }
-                    .onChange(of: g.frame(in: .global)) { _, f in engine.frame = f }
             })
+            // Scroll events for this area. If the row can't use one (everything fits) it goes to the island.
+            .background(ScrollCatcher { event in engine.handle(event) || pageScroll(event) })
             .clipShape(VExpanded(extra: 40))
             .mask(
                 LinearGradient(stops: [
@@ -173,21 +200,40 @@ struct HScroller<Content: View>: View {
                 ], startPoint: .leading, endPoint: .trailing)
                 .padding(.vertical, -40)
             )
-            .onHover { engine.hovering = $0 }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 6)
                     .onChanged { engine.drag($0.translation.width) }
-                    .onEnded { engine.endDrag(predicted: $0.predictedEndTranslation.width) }
+                    .onEnded { engine.endDrag(predicted: $0.predictedEndTranslation.width) },
+                including: dragScrolls ? .all : .none
             )
-            .onAppear {
-                engine.centered = centered
-                engine.pitch = pitch
-                engine.start()
+            .overlay(alignment: .leading) {
+                if engine.canScrollBack { chevron("chevron.left", items: -3) }
             }
-            .onDisappear { engine.stop() }
+            .overlay(alignment: .trailing) {
+                if engine.canScrollForward { chevron("chevron.right", items: 3) }
+            }
             .overlay(alignment: .bottom) {
                 if showsThumb { ScrollThumb(engine: engine).offset(y: 14) }
             }
+            .onAppear {
+                engine.centered = centered
+                engine.pitch = pitch
+            }
+    }
+
+    private func chevron(_ symbol: String, items: Int) -> some View {
+        Button { engine.nudge(items) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.9))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.white.opacity(0.16)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+        }
+        .buttonStyle(HoverPressStyle(hoverScale: 1.12))
+        .padding(.horizontal, 6)
+        .transition(.opacity)
+        .accessibilityLabel(items < 0 ? "Scroll back" : "Scroll forward")
     }
 }
 
@@ -218,8 +264,8 @@ struct Fisheye: ViewModifier {
 
     func body(content: Content) -> some View {
         let on = scroll.maxOffset > 0
-        let unit = scroll.pitch > 0 ? scroll.pitch : 62
-        let cx = scroll.pad + 28 + CGFloat(index) * unit - scroll.offset
+        let unit = scroll.pitch > 0 ? scroll.pitch : 84
+        let cx = scroll.pad + 44 + CGFloat(index) * unit - scroll.offset     // 20 inset + half a 48pt cell
         let half = max(1, scroll.viewW / 2)
         let norm = min(1, abs((cx - half) / half))
         let n = Double(norm)

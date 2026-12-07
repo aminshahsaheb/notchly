@@ -12,6 +12,59 @@ func openApp(_ bundleID: String, then state: NotchState) {
     state.requestClose()
 }
 
+// MARK: Live activities
+
+enum ActivityKind { case timer, charging, music }
+
+/// Everything currently live, most important first. The first becomes the notch's wings; a second one
+/// splits off as a small detached bubble (the Dynamic Island's "minimal" state).
+@MainActor
+func activeKinds(state: NotchState, musicWings: Bool) -> [ActivityKind] {
+    var kinds: [ActivityKind] = []
+    let t = TimerModel.shared
+    if t.isActive || t.phase == .finished { kinds.append(.timer) }
+    if state.chargingFlash { kinds.append(.charging) }
+    if musicWings && NowPlayingModel.shared.isPlaying { kinds.append(.music) }
+    return kinds
+}
+
+/// The secondary activity: a black bubble that sits just beside the wings.
+struct ActivityBubble: View {
+    let kind: ActivityKind
+    @ObservedObject private var timer = TimerModel.shared
+    @ObservedObject private var music = NowPlayingModel.shared
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.black)
+            Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+            switch kind {
+            case .timer:
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.18), lineWidth: 2)
+                    Circle().trim(from: 0, to: CGFloat(timer.remainingFraction))
+                        .stroke(DS.amber, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Image(systemName: "timer").font(.system(size: 8, weight: .bold)).foregroundStyle(DS.amber)
+                }
+                .frame(width: 20, height: 20)
+            case .charging:
+                Image(systemName: "bolt.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(DS.green)
+            case .music:
+                Group {
+                    if let image = music.artwork {
+                        Image(nsImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "music.note").font(.system(size: 11, weight: .bold)).foregroundStyle(music.accent)
+                    }
+                }
+                .frame(width: 22, height: 22)
+                .clipShape(Circle())
+            }
+        }
+    }
+}
+
 // MARK: Compact wings (the Dynamic Island's compact state)
 
 /// What the notch shows while it is closed and something is going on: the compact "wings" beside the
@@ -22,13 +75,7 @@ struct CompactWings: View {
     @ObservedObject private var battery = BatteryModel.shared
     @ObservedObject private var music = NowPlayingModel.shared
 
-    private enum Kind { case timer, charging, music }
-
-    private var kind: Kind {
-        if timer.isActive || timer.phase == .finished { return .timer }
-        if state.chargingFlash { return .charging }
-        return .music
-    }
+    let kind: ActivityKind
 
     var body: some View {
         HStack(spacing: 0) {
