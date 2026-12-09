@@ -1,5 +1,7 @@
 import AppKit
 import CoreAudio
+import Darwin
+import IOKit
 
 /// Finds out which app is making sound right now, whatever it is (a browser tab, a video player, a call).
 ///
@@ -68,7 +70,62 @@ final class AudioWatcher {
         "com.apple.dock", "com.apple.loginwindow", "com.apple.screencapture"
     ]
 
-    /// Bundle identifiers of the apps that are making sound, in a stable order.
+    // MARK: Apps the user hid
+
+    static func ignoredSet() -> Set<String> {
+        Set((UserDefaults.standard.string(forKey: "audioIgnored") ?? "").split(separator: ",").map(String.init))
+    }
+
+    /// "Don't show this app beside the notch" (the eye button on the hero tile).
+    static func ignore(_ bundleID: String) {
+        guard !bundleID.isEmpty else { return }
+        var set = ignoredSet()
+        set.insert(bundleID)
+        UserDefaults.standard.set(set.sorted().joined(separator: ","), forKey: "audioIgnored")
+        NowPlayingModel.shared.clearSystemAudio()
+    }
+
+    static func forgetIgnored() {
+        UserDefaults.standard.removeObject(forKey: "audioIgnored")
+    }
+
+    // MARK: Is it really playing?
+
+    /// An open audio stream is not the same as playing: many players keep the stream open, writing silence,
+    /// while a video is paused. A player that is really playing also tells macOS not to sleep (video players
+    /// hold a "prevent display sleep" assertion, browsers and call apps a "prevent idle sleep" one) and lets
+    /// go of it when paused. So an app counts as playing only while it makes sound AND holds such an assertion.
+    private static func ownersHoldingSleepAssertions() -> Set<String> {
+        var raw: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess, let cf = raw?.takeRetainedValue() else { return [] }
+        let dict = cf as NSDictionary
+        let wanted: Set<String> = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep", "NoDisplaySleepAssertion",
+                                   "NoIdleSleepAssertion", "PreventSystemSleep"]
+        var owners = Set<String>()
+        for (key, value) in dict {
+            guard let pid = (key as? NSNumber)?.int32Value, let list = value as? [[String: Any]] else { continue }
+            let holds = list.contains { wanted.contains(($0["AssertType"] as? String) ?? "") }
+            if holds, let owner = ownerBundleID(pid: pid) { owners.insert(owner) }
+        }
+        return owners
+    }
+
+    /// The app that a process belongs to, from the process's file path (the outermost ".app" in it), so a
+    /// browser's helper process resolves to the browser.
+    private static func ownerBundleID(pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        let path = String(cString: buffer)
+        if path.contains("/WebKit.framework/") {
+            return NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").isEmpty
+                ? nil : "com.apple.Safari"
+        }
+        guard let range = path.range(of: ".app/") else { return nil }
+        let appPath = String(path[..<range.upperBound].dropLast())
+        return Bundle(path: appPath)?.bundleIdentifier
+    }
+
+    /// Bundle identifiers of the apps that are really playing, in a stable order.
     static func activeOwners() -> [String] {
         guard #available(macOS 14.2, *) else { return [] }
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
@@ -91,10 +148,14 @@ final class AudioWatcher {
             guard !raw.isEmpty else { continue }
             let lower = raw.lowercased()
             if ignoredPrefixes.contains(where: { lower.hasPrefix($0) }) { continue }
-            guard let owner = owner(of: raw), !handledElsewhere.contains(owner) else { continue }
+            let resolved = pid > 0 ? ownerBundleID(pid: pid) : nil
+            guard let owner = resolved ?? owner(of: raw), !handledElsewhere.contains(owner) else { continue }
             if !owners.contains(owner) { owners.append(owner) }
         }
-        return owners
+        guard !owners.isEmpty else { return [] }
+        let hidden = ignoredSet()
+        let awake = ownersHoldingSleepAssertions()
+        return owners.filter { awake.contains($0) && !hidden.contains($0) }
     }
 
     /// Browsers and Electron apps play sound from helper processes ("com.google.Chrome.helper"); this walks

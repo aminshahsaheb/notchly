@@ -251,7 +251,20 @@ struct NowPlayingTile: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if music.hasPosition && track.duration > 0 { progress(duration: track.duration) }
-                    else if track.source == .system { Waveform(color: music.accent) }
+                    else if track.source == .system {
+                        HStack(spacing: 8) {
+                            Waveform(color: music.accent)
+                            Spacer(minLength: 0)
+                            Button { AudioWatcher.ignore(track.bundleID) } label: {
+                                Image(systemName: "eye.slash")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(HoverPressStyle(hoverScale: 1.15))
+                            .help("Don't show \(track.title) beside the notch")
+                            .accessibilityLabel("Hide \(track.title) from the notch")
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 4) {

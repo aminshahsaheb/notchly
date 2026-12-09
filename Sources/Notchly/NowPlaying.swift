@@ -30,6 +30,7 @@ final class NowPlayingModel: ObservableObject {
         var album: String
         var source: Source
         var duration: Double          // seconds, 0 when unknown
+        var bundleID: String = ""    // set for `.system` tracks: the app that is making the sound
     }
 
     @Published private(set) var track: Track?
@@ -160,7 +161,7 @@ final class NowPlayingModel: ObservableObject {
         guard let app = AppCatalog.shared.entry(for: bundleID) else { return }
         if let t = track, t.source == .system, t.title == app.name, isPlaying { return }
         artworkTask?.cancel()
-        track = Track(title: app.name, artist: "Playing audio", album: "", source: .system, duration: 0)
+        track = Track(title: app.name, artist: "Playing audio", album: "", source: .system, duration: 0, bundleID: bundleID)
         artwork = app.icon
         accent = Self.accentColor(of: app.icon)
         hasPosition = false

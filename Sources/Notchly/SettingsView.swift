@@ -30,6 +30,7 @@ struct SettingsView: View {
                 Toggle("Haptic feedback", isOn: $haptics)
                 Toggle("Notch lights up as you approach", isOn: $peek)
                 Toggle("Show what is playing beside the notch (Music, Spotify, or any app that makes sound)", isOn: $musicWings)
+                Button("Show apps I hid from the notch again") { AudioWatcher.forgetIgnored() }
                 Toggle("Show camera and microphone use beside the notch", isOn: $privacyDots)
                 Picker("Opens on", selection: $tab) {
                     ForEach(NotchTab.enabled) { Text($0.title).tag($0.rawValue) }

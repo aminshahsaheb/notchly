@@ -817,6 +817,7 @@ struct PagerView: View {
                 if near || pager.built.contains(tab) {
                     let away = min(1, abs(delta))
                     page(tab)
+                        .clipped()                                   // nothing of a page may spill onto its neighbour
                         .offset(x: delta * width)
                         .opacity(near ? 1 - Double(away) * 0.55 : 0)
                         .scaleEffect(1 - away * 0.05)
@@ -935,7 +936,8 @@ struct DockTier: View {
                 }
                 .padding(.horizontal, 20)
             }
-            .frame(height: 62)
+            .frame(width: 580, height: 62)
+            .clipShape(VExpanded(extra: 40))                       // cut at the tile's edges, icons may still rise above
             .overlay(alignment: .top) { FloorLine().offset(y: 47) }
             .parallax(2)
 

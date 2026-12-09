@@ -2,6 +2,12 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.6.1]
+
+- **No more ghost of the Apps page on the Timer page.** The dock row was not cut at its tile's edges, so its far end (Calculator, Books, +) spilled out of the tile, and when the page slid away it was still visible on the next one. The row is now cut exactly at the tile (with the soft fade there), and every page is cut at its own edges
+- **A paused video no longer keeps the notch lit.** An open audio stream is not the same as playing (many players keep it open, silent, while paused). An app now counts as playing only while it makes sound *and* holds a "keep the Mac awake" assertion, which players hold while playing and release when paused
+- **Hide an app from the notch:** an eye button on the hero tile (shown for apps other than Music and Spotify), and a button in Settings to show hidden apps again
+
 ## [1.6.0]
 
 - **Anything that makes sound shows up beside the notch,** not only Apple Music and Spotify: a browser tab, a video player, a call. The app's icon and a live waveform appear on the notch's wings, the hero tile names the app, and the buttons drive it with the media keys. (macOS gives third-party apps no song title or artwork for other apps, so those two stay exclusive to Music and Spotify.) Found through CoreAudio, no permission needed, macOS 14.2 or newer
