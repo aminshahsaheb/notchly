@@ -14,7 +14,14 @@ final class NowPlayingModel: ObservableObject {
 
     enum Source: String {
         case music, spotify
-        var appName: String { self == .music ? "Music" : "Spotify" }
+        case system                       // any other app that is making sound (found by AudioWatcher)
+        var appName: String {
+            switch self {
+            case .music: return "Music"
+            case .spotify: return "Spotify"
+            case .system: return ""
+            }
+        }
     }
 
     struct Track: Equatable {
@@ -123,7 +130,7 @@ final class NowPlayingModel: ObservableObject {
 
     private func updatePolling() {
         pollTask?.cancel()
-        guard isOpen, isPlaying, let source = track?.source else { return }
+        guard isOpen, isPlaying, let source = track?.source, source != .system else { return }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 if let position = await Self.position(for: source) { self?.setPosition(position) }
@@ -143,6 +150,34 @@ final class NowPlayingModel: ObservableObject {
         }
     }
 
+    // MARK: Any app that makes sound
+
+    /// Called by AudioWatcher while some app other than Music and Spotify is outputting audio. It becomes
+    /// the "track": the app's icon is the artwork, its name the title. A real Music or Spotify track that is
+    /// playing is never replaced.
+    func setSystemAudio(bundleID: String) {
+        if let t = track, t.source != .system, isPlaying { return }
+        guard let app = AppCatalog.shared.entry(for: bundleID) else { return }
+        if let t = track, t.source == .system, t.title == app.name, isPlaying { return }
+        artworkTask?.cancel()
+        track = Track(title: app.name, artist: "Playing audio", album: "", source: .system, duration: 0)
+        artwork = app.icon
+        accent = Self.accentColor(of: app.icon)
+        hasPosition = false
+        isPlaying = true
+        updatePolling()
+        onTrackChange?()
+    }
+
+    func clearSystemAudio() {
+        guard track?.source == .system else { return }
+        track = nil
+        artwork = nil
+        isPlaying = false
+        hasPosition = false
+        updatePolling()
+    }
+
     // MARK: Commands
 
     enum Command: String {
@@ -153,7 +188,7 @@ final class NowPlayingModel: ObservableObject {
 
     /// Talks to the app that is playing; falls back to the system media keys.
     func send(_ key: MediaKey) {
-        guard let source = track?.source else { MediaKey.send(key); return }
+        guard let source = track?.source, source != .system else { MediaKey.send(key); return }
         let command: Command = key == .playPause ? .playPause : (key == .next ? .next : .previous)
         Task {
             let result = await Self.osascript("tell application \"\(source.appName)\" to \(command.rawValue)")
@@ -196,6 +231,8 @@ final class NowPlayingModel: ObservableObject {
                   let url = URL(string: text), url.scheme?.hasPrefix("http") == true,
                   let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
             return NSImage(data: data)
+        case .system:
+            return nil
         case .music:
             let path = NSTemporaryDirectory() + "notchly-artwork"
             let script = """

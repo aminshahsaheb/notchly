@@ -29,7 +29,7 @@ struct SettingsView: View {
                 slider("Close delay", $close, 0.05...1, "s")
                 Toggle("Haptic feedback", isOn: $haptics)
                 Toggle("Notch lights up as you approach", isOn: $peek)
-                Toggle("Show music beside the notch while it plays", isOn: $musicWings)
+                Toggle("Show what is playing beside the notch (Music, Spotify, or any app that makes sound)", isOn: $musicWings)
                 Toggle("Show camera and microphone use beside the notch", isOn: $privacyDots)
                 Picker("Opens on", selection: $tab) {
                     ForEach(NotchTab.enabled) { Text($0.title).tag($0.rawValue) }

@@ -797,7 +797,6 @@ struct PagerView: View {
     @ObservedObject var pager: PagerModel
     @AppStorage("modules") private var modules = Defaults.modules
     @State private var initial: NotchTab
-    @State private var built: Set<NotchTab>
     let width: CGFloat
     let height: CGFloat
 
@@ -806,7 +805,6 @@ struct PagerView: View {
         self.width = width
         self.height = height
         _initial = State(initialValue: initial)
-        _built = State(initialValue: [initial])
     }
 
     var body: some View {
@@ -816,14 +814,13 @@ struct PagerView: View {
             ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
                 let delta = CGFloat(index) - pager.progress
                 let near = abs(delta) < 1.001
-                if near || built.contains(tab) {
+                if near || pager.built.contains(tab) {
                     let away = min(1, abs(delta))
                     page(tab)
                         .offset(x: delta * width)
                         .opacity(near ? 1 - Double(away) * 0.55 : 0)
                         .scaleEffect(1 - away * 0.05)
                         .allowsHitTesting(abs(delta) < 0.5)
-                        .onAppear { built.insert(tab) }
                 }
             }
         }

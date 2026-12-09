@@ -106,15 +106,6 @@ final class ScrollEngine: ObservableObject {
         withAnimation(.spring(duration: 0.45, bounce: 0.22)) { offset = target }
     }
 
-    private func scheduleSettle() {
-        settleTask?.cancel()
-        settleTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(110))
-            guard !Task.isCancelled else { return }
-            self?.settle()
-        }
-    }
-
     /// Scroll by whole items (used by the chevron buttons).
     func nudge(_ items: Int) {
         let unit = pitch > 0 ? pitch : 80
@@ -127,12 +118,45 @@ final class ScrollEngine: ObservableObject {
     private var owning = false
     private var lockX: CGFloat = 0
     private var lockY: CGFloat = 0
+    private var velocity: CGFloat = 0            // the fingers' speed in points per second (right is positive)
+    private var lastEventTime: TimeInterval = 0
 
     private func push(_ dx: CGFloat) {
         var step = -dx
         let next = offset + step
         if next < 0 || next > maxOffset { step *= 0.4 }         // elastic resistance past the ends
         offset += step
+    }
+
+    private func track(_ dx: CGFloat, at time: TimeInterval) {
+        let dt = time - lastEventTime
+        lastEventTime = time
+        guard dt > 0.001, dt < 0.1 else { return }
+        velocity = velocity * 0.55 + (dx / CGFloat(dt)) * 0.45
+    }
+
+    /// The fingers lifted. The swipe's own speed decides where the row comes to rest (the nearest item, a
+    /// little further after a fast flick) and one spring carries it there starting from the speed it already
+    /// has. The system's inertia events are ignored, so there is one smooth motion: not an inertia glide
+    /// followed by a snap.
+    private func release() {
+        settleTask?.cancel()
+        let projected = offset - velocity * 0.16
+        let target = snapped(projected)
+        let distance = target - offset
+        let v0 = abs(distance) > 1 ? min(6, max(-6, Double(-velocity / distance))) : 0
+        withAnimation(.interpolatingSpring(mass: 1, stiffness: 170, damping: 24, initialVelocity: v0)) { offset = target }
+        velocity = 0
+    }
+
+    /// Safety net: if the end of a gesture is never delivered, the row still settles on an item.
+    private func scheduleSettle() {
+        settleTask?.cancel()
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            self?.settle()
+        }
     }
 
     /// Returns true when the event was used. Apple's rule for nested scrolling: a horizontal row only takes
@@ -143,12 +167,10 @@ final class ScrollEngine: ObservableObject {
         guard maxOffset > 0 else { return false }
         if e.hasPreciseScrollingDeltas {
             let dx = e.fingerDeltaX, dy = e.fingerDeltaY
-            let momentumOnly = e.phase.isEmpty && !e.momentumPhase.isEmpty
-            if momentumOnly {                                           // the inertia tail of a swipe
+            let ended = e.phase == .ended || e.phase == .cancelled
+            if e.phase.isEmpty && !e.momentumPhase.isEmpty {            // the system's inertia tail: we have our own
                 guard owning else { return false }
-                if dx != 0 { offset += (offset < 0 || offset > maxOffset) ? -dx * 0.4 : -dx }
                 if e.momentumPhase == .ended || e.momentumPhase == .cancelled { owning = false }
-                scheduleSettle()
                 return true
             }
             if e.phase == .began || e.phase == .mayBegin {
@@ -156,12 +178,14 @@ final class ScrollEngine: ObservableObject {
                 handsOff = false
                 lockX = 0
                 lockY = 0
+                velocity = 0
+                lastEventTime = e.timestamp
             }
             if !gestureDecided {
                 lockX += dx
                 lockY += dy
                 if max(abs(lockX), abs(lockY)) < 4 {                    // still choosing: let the island see it too
-                    if e.phase == .ended || e.phase == .cancelled { gestureDecided = false; handsOff = false }
+                    if ended { gestureDecided = false; handsOff = false }
                     return false
                 }
                 gestureDecided = true
@@ -170,17 +194,19 @@ final class ScrollEngine: ObservableObject {
                     || (lockX < 0 && offset >= maxOffset - 0.5)         // can't go further forward
                 if handsOff { return false }
                 owning = true
+                settleTask?.cancel()
                 push(lockX)                                             // the movement made while choosing
-                scheduleSettle()
+                lastEventTime = e.timestamp
+                if ended { release() } else { scheduleSettle() }
                 return true
             }
             if handsOff {
-                if e.phase == .ended || e.phase == .cancelled { gestureDecided = false; handsOff = false }
+                if ended { gestureDecided = false; handsOff = false }
                 return false
             }
             owning = true
-            if dx != 0 { push(dx) }
-            scheduleSettle()
+            if dx != 0 { push(dx); track(dx, at: e.timestamp) }
+            if ended { release(); gestureDecided = false } else { scheduleSettle() }
             return true
         }
         // A plain mouse wheel: one item per notch, either axis.

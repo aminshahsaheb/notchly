@@ -251,6 +251,7 @@ struct NowPlayingTile: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if music.hasPosition && track.duration > 0 { progress(duration: track.duration) }
+                    else if track.source == .system { Waveform(color: music.accent) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 4) {
@@ -265,6 +266,20 @@ struct NowPlayingTile: View {
     }
 
     private var artwork: some View {
+        Group {
+            if music.track?.source == .system, let icon = music.artwork {
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 60, height: 60)
+                    .shadow(color: music.accent.opacity(0.45), radius: 10, y: 3)
+            } else {
+                realArtwork
+            }
+        }
+    }
+
+    private var realArtwork: some View {
         Group {
             if let image = music.artwork {
                 Image(nsImage: image).resizable().scaledToFill()

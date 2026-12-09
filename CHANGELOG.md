@@ -2,6 +2,12 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.6.0]
+
+- **Anything that makes sound shows up beside the notch,** not only Apple Music and Spotify: a browser tab, a video player, a call. The app's icon and a live waveform appear on the notch's wings, the hero tile names the app, and the buttons drive it with the media keys. (macOS gives third-party apps no song title or artwork for other apps, so those two stay exclusive to Music and Spotify.) Found through CoreAudio, no permission needed, macOS 14.2 or newer
+- **Page icons no longer leave the old page hanging over the new one.** A page that had not been built yet used to appear in the middle of the slide animation, in place, while the old page slid away. Pages are now built off screen first (neighbours right after the island opens) and slide in from the side
+- **The dock follows the swipe's own physics.** When the fingers lift, the speed of the swipe decides where the row comes to rest and one spring carries it there; the system's inertia glide is ignored, so there is no glide followed by a snap. Holding the fingers still no longer snaps the row
+
 ## [1.5.0]
 
 The smoothness release. Every change below comes from reading the code for what it costs per frame.

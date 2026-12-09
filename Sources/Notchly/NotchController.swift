@@ -78,11 +78,25 @@ final class NotchState: ObservableObject {
     var requestClose: () -> Void = {}
 
     /// Go to a page: the pages slide there with a spring (same motion as a finger swipe).
+    /// A page that has not been built yet is built first, off screen, and the slide starts a moment later:
+    /// a view that appears in the middle of an animation shows up in place instead of sliding in, which
+    /// left the old page hanging half way across the new one.
     func select(_ tab: NotchTab) {
         let index = NotchTab.enabled.firstIndex(of: tab) ?? 0
-        withAnimation(.spring(duration: 0.45, bounce: 0.18)) {
-            self.tab = tab
-            pageProgress = CGFloat(index)
+        let slide = {
+            withAnimation(.spring(duration: 0.45, bounce: 0.18)) {
+                self.tab = tab
+                self.pageProgress = CGFloat(index)
+            }
+        }
+        if pager.built.contains(tab) {
+            slide()
+        } else {
+            pager.built.insert(tab)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(45))
+                slide()
+            }
         }
     }
 }
@@ -91,6 +105,9 @@ final class NotchState: ObservableObject {
 @MainActor
 final class PagerModel: ObservableObject {
     @Published var progress: CGFloat = 0
+    /// The pages that exist in the view tree. Neighbours are built early and wait off screen, so a swipe
+    /// or a tap on a page icon always finds the page ready, positioned beyond the edge, ready to slide in.
+    @Published var built: Set<NotchTab> = []
 }
 
 extension NSEvent {
@@ -188,6 +205,7 @@ final class NotchController {
         TimerModel.shared.onFinish = { [weak self] in self?.timerFinished() }
         BatteryModel.shared.onPlugIn = { [weak self] in self?.flashCharging() }
         NowPlayingModel.shared.start()
+        AudioWatcher.shared.start()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.set(false); self?.layout() }
@@ -309,6 +327,7 @@ final class NotchController {
             let wanted = NotchTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .home
             state.tab = NotchTab.enabled.contains(wanted) ? wanted : .home
             state.pageProgress = CGFloat(NotchTab.enabled.firstIndex(of: state.tab) ?? 0)
+            state.pager.built = [state.tab]
             WallpaperPalette.shared.refresh()
             state.heroMode = TimerModel.shared.isActive ? .timer : .clock
             let wantsHaptics = (UserDefaults.standard.object(forKey: "haptics") as? Bool) ?? Defaults.haptics
@@ -325,6 +344,18 @@ final class NotchController {
             state.pressed = false
         }
         state.isOpen = open
+        if open { prebuildNeighbours(after: 0.8) }
+    }
+
+    /// Builds the pages next to the current one (off screen) shortly after the island has opened.
+    private func prebuildNeighbours(after delay: Double = 0) {
+        Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard let self, self.state.isOpen else { return }
+            let tabs = NotchTab.enabled
+            guard let i = tabs.firstIndex(of: self.state.tab) else { return }
+            for j in [i - 1, i + 1] where tabs.indices.contains(j) { self.state.pager.built.insert(tabs[j]) }
+        }
     }
 
     // MARK: Live activities (the Dynamic Island behaviours)
@@ -418,6 +449,7 @@ final class NotchController {
             }
             gestureAxis = abs(lockX) >= abs(lockY) * 0.9 ? .horizontal : .vertical
             gestureAccum = gestureAxis == .horizontal ? lockX : -lockY
+            if gestureAxis == .horizontal { prebuildNeighbours() }       // ready before the first page edge shows
         } else {
             gestureAccum += gestureAxis == .horizontal ? dx : -dy      // swiping up is positive
         }
