@@ -100,7 +100,25 @@ final class BatteryModel: ObservableObject {
 
     private init() {
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        // Power events arrive as notifications, so the charging alert appears the instant the cable goes in.
+        // The slow poll below is only a safety net.
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        if let source = IOPSNotificationCreateRunLoopSource({ ctx in
+            guard let ctx else { return }
+            let model = Unmanaged<BatteryModel>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    model.refresh()
+                    // The charger's wattage is negotiated a moment after it is connected.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        MainActor.assumeIsolated { model.refresh() }
+                    }
+                }
+            }
+        }, context)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
     }
@@ -284,5 +302,58 @@ final class PrivacyModel: ObservableObject {
                running != 0 { return true }
         }
         return false
+    }
+}
+
+
+/// Everything the dock needs to know about an app, looked up ONCE: its icon, its name and the faint
+/// reflection under it. Asking LaunchServices for these on every redraw cost a dozen lookups per frame
+/// while the row scrolled, which is what made scrolling feel heavy.
+final class AppCatalog {
+    static let shared = AppCatalog()
+
+    struct Entry {
+        let url: URL
+        let name: String
+        let icon: NSImage
+        let reflection: NSImage
+    }
+
+    private var cache: [String: Entry] = [:]
+
+    func entry(for id: String) -> Entry? {
+        if let hit = cache[id] { return hit }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        let made = Entry(url: url, name: name, icon: icon, reflection: Self.reflection(of: icon))
+        cache[id] = made
+        return made
+    }
+
+    /// Looks up every app in the dock now (at launch), so the first open does no work.
+    func warm() {
+        let raw = UserDefaults.standard.string(forKey: "apps") ?? Defaults.apps
+        for id in raw.split(separator: ",") { _ = entry(for: String(id)) }
+    }
+
+    /// The icon mirrored under its bottom edge, fading out: drawn once into a small bitmap.
+    private static func reflection(of icon: NSImage) -> NSImage {
+        let size = NSSize(width: 44, height: 14)
+        let out = NSImage(size: size)
+        out.lockFocus()
+        defer { out.unlockFocus() }
+        guard let ctx = NSGraphicsContext.current else { return out }
+        ctx.saveGraphicsState()
+        ctx.cgContext.translateBy(x: 0, y: size.height)
+        ctx.cgContext.scaleBy(x: 1, y: -1)
+        icon.draw(in: NSRect(x: 0, y: 0, width: 44, height: 44))
+        ctx.restoreGraphicsState()
+        ctx.saveGraphicsState()
+        ctx.compositingOperation = .destinationIn
+        NSGradient(colors: [NSColor.white.withAlphaComponent(0.30), NSColor.white.withAlphaComponent(0)])?
+            .draw(in: NSRect(origin: .zero, size: size), angle: 270)
+        ctx.restoreGraphicsState()
+        return out
     }
 }

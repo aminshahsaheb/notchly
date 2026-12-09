@@ -169,8 +169,14 @@ struct ShelfSurface: View {
     @ObservedObject private var shelf = ShelfModel.shared
     let width: CGFloat
     let height: CGFloat
-    @State private var shown = false
+    @State private var shown: Bool
     @State private var targeted = false
+
+    init(width: CGFloat, height: CGFloat, startShown: Bool = false) {
+        self.width = width
+        self.height = height
+        _shown = State(initialValue: startShown)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -213,7 +219,7 @@ struct ShelfSurface: View {
                 shelf.add(urls)
                 return !urls.isEmpty
             } isTargeted: { targeted = $0 }
-            .reveal(shown, delay: 0.18)
+            .reveal(shown, delay: 0.08)
             Spacer(minLength: 0)
         }
         .frame(width: width, height: height, alignment: .top)
@@ -355,7 +361,13 @@ struct SystemSurface: View {
     @ObservedObject private var sys = SystemMonitor.shared
     let width: CGFloat
     let height: CGFloat
-    @State private var shown = false
+    @State private var shown: Bool
+
+    init(width: CGFloat, height: CGFloat, startShown: Bool = false) {
+        self.width = width
+        self.height = height
+        _shown = State(initialValue: startShown)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -368,7 +380,7 @@ struct SystemSurface: View {
                 network
             }
             .frame(width: 580)
-            .reveal(shown, delay: 0.18)
+            .reveal(shown, delay: 0.08)
             Spacer(minLength: 0)
         }
         .frame(width: width, height: height, alignment: .top)

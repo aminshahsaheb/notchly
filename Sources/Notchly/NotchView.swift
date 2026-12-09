@@ -63,7 +63,7 @@ enum Motion: String, CaseIterable, Identifiable {
     func width(opening: Bool, reduced: Bool) -> Animation {
         if reduced { return opening ? .easeOut(duration: 0.2) : .easeIn(duration: 0.15) }
         switch (self, opening) {
-        case (.smooth, true): return .spring(response: 0.42, dampingFraction: 0.74)
+        case (.smooth, true): return .spring(response: 0.38, dampingFraction: 0.76)
         case (.smooth, false): return .spring(response: 0.36, dampingFraction: 0.92)
         case (.snappy, true): return .spring(response: 0.30, dampingFraction: 0.82)
         case (.snappy, false): return .spring(response: 0.26, dampingFraction: 0.95)
@@ -75,7 +75,7 @@ enum Motion: String, CaseIterable, Identifiable {
     func height(opening: Bool, reduced: Bool) -> Animation {
         if reduced { return opening ? .easeOut(duration: 0.2) : .easeIn(duration: 0.15) }
         switch (self, opening) {
-        case (.smooth, true): return .spring(response: 0.52, dampingFraction: 0.78).delay(0.04)
+        case (.smooth, true): return .spring(response: 0.46, dampingFraction: 0.80).delay(0.03)
         case (.smooth, false): return .spring(response: 0.34, dampingFraction: 0.92)
         case (.snappy, true): return .spring(response: 0.36, dampingFraction: 0.84).delay(0.03)
         case (.snappy, false): return .spring(response: 0.26, dampingFraction: 0.95)
@@ -87,7 +87,7 @@ enum Motion: String, CaseIterable, Identifiable {
     func open(reduced: Bool) -> Animation {
         if reduced { return .easeOut(duration: 0.2) }
         switch self {
-        case .smooth: return .spring(duration: 0.55, bounce: 0.20)
+        case .smooth: return .spring(duration: 0.46, bounce: 0.18)
         case .snappy: return .spring(duration: 0.36, bounce: 0.10)
         case .bouncy: return .spring(duration: 0.60, bounce: 0.36)
         }
@@ -199,8 +199,10 @@ struct IslandShape: Shape {
 
 // MARK: Light
 
-/// Aurora rim light. The outline draws itself around the silhouette as it opens, then keeps
-/// slowly shifting hue. While closed it traces the hardware notch as the cursor gets close.
+/// Aurora rim light. The outline draws itself around the silhouette as it opens and keeps gently
+/// breathing. While closed it traces the hardware notch as the cursor gets close.
+/// Performance rule: the blurred layers must not change from frame to frame. A blur is the most expensive
+/// thing on this screen; with a static gradient the GPU keeps it cached and only the opacity moves.
 struct RimLight: View {
     @EnvironmentObject var sheen: SheenModel
     let shape: IslandShape
@@ -211,24 +213,23 @@ struct RimLight: View {
     let pulseAt: Date
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let p = palette.count >= 3 ? palette : [Color.white, Color.white, Color.white]
+        let p = palette.count >= 3 ? palette : [Color.white, Color.white, Color.white]
+        // Angular gradients start at 3 o'clock and run clockwise: right, bottom, left, top, right.
+        let base = AngularGradient(colors: [p[2], p[1], p[0], p[1], p[2]], center: .center)
+        // A bright wedge that points at the cursor: the edge lights up where you are (a crisp line, no blur).
+        let active = sheen.point.x > -100
+        let aim = atan2(Double(sheen.point.y - size.height / 2), Double(sheen.point.x - size.width / 2)) * 180 / .pi
+        let hot = AngularGradient(stops: [
+            .init(color: Color.white.opacity(0), location: 0),
+            .init(color: Color.white.opacity(0.95), location: 0.06),
+            .init(color: Color.white.opacity(0), location: 0.12),
+            .init(color: Color.white.opacity(0), location: 1)
+        ], center: .center, angle: .degrees(aim - 21))
+        TimelineView(.animation(minimumInterval: 1.0 / 24)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            let breathe = 0.84 + 0.16 * sin(t * 0.9)                       // the light slowly breathes
+            let breathe = 0.86 + 0.14 * sin(t * 0.9)                       // the light slowly breathes
             let since = ctx.date.timeIntervalSince(pulseAt)
             let pulse = since < 2.5 ? exp(-since * 2.2) : 0                // a flash on events, decaying
-            let drift = sin(t * 0.35) * 14
-            // Angular gradients start at 3 o'clock and run clockwise: right, bottom, left, top, right.
-            let base = AngularGradient(colors: [p[2], p[1], p[0], p[1], p[2]], center: .center, angle: .degrees(drift))
-            // A bright wedge that points at the cursor: the edge lights up where you are.
-            let active = sheen.point.x > -100
-            let aim = atan2(Double(sheen.point.y - size.height / 2), Double(sheen.point.x - size.width / 2)) * 180 / .pi
-            let hot = AngularGradient(stops: [
-                .init(color: Color.white.opacity(0), location: 0),
-                .init(color: Color.white.opacity(0.95), location: 0.06),
-                .init(color: Color.white.opacity(0), location: 0.12),
-                .init(color: Color.white.opacity(0), location: 1)
-            ], center: .center, angle: .degrees(aim - 21))
             ZStack {
                 shape.trim(from: 0, to: drawn)
                     .stroke(base, style: StrokeStyle(lineWidth: 5, lineCap: .round))
@@ -239,12 +240,13 @@ struct RimLight: View {
                     .opacity(0.85)
                 shape.trim(from: 0, to: drawn)
                     .stroke(hot, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .blur(radius: 1.2)
                     .opacity(active ? 0.9 : 0)
-                shape.trim(from: 0, to: drawn)
-                    .stroke(base, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .blur(radius: 6)
-                    .opacity(pulse)
+                if pulse > 0.02 {
+                    shape.trim(from: 0, to: drawn)
+                        .stroke(base, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .blur(radius: 6)
+                        .opacity(pulse)
+                }
             }
             .opacity(strength * breathe)
         }
@@ -283,7 +285,6 @@ struct Sheen: View {
             .frame(width: 300, height: 300)
             .position(x: model.point.x, y: model.point.y)
             .animation(.easeOut(duration: 0.22), value: model.point)
-            .blendMode(.plusLighter)
             .allowsHitTesting(false)
     }
 }
@@ -298,7 +299,7 @@ struct Reveal: ViewModifier {
             .opacity(shown ? 1 : 0)
             .blur(radius: shown ? 0 : 8)
             .offset(y: shown ? 0 : -8)
-            .animation(.spring(duration: 0.5, bounce: 0.15).delay(delay), value: shown)
+            .animation(.spring(duration: 0.42, bounce: 0.12).delay(delay), value: shown)
     }
 }
 
@@ -325,8 +326,8 @@ struct DropIn: ViewModifier {
             .offset(y: shown ? 0 : -28)
             .scaleEffect(shown ? 1 : 0.86, anchor: .top)
             .opacity(shown ? 1 : 0)
-            .blur(radius: shown ? 0 : 10)
-            .animation(.spring(duration: 0.7, bounce: 0.32).delay(delay), value: shown)
+            .blur(radius: shown ? 0 : 8)
+            .animation(.spring(duration: 0.52, bounce: 0.22).delay(delay), value: shown)
     }
 }
 
@@ -339,7 +340,7 @@ struct Pop: ViewModifier {
             .scaleEffect(shown ? 1 : 0.5)
             .opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : 10)
-            .animation(.spring(duration: 0.5, bounce: 0.4).delay(base + 0.05 * Double(index)), value: shown)
+            .animation(.spring(duration: 0.42, bounce: 0.3).delay(base + 0.03 * Double(index)), value: shown)
     }
 }
 
@@ -649,11 +650,11 @@ struct NotchRoot: View {
                         .frame(width: openWidth, height: openHeight)
                     // The pages sit side by side and slide with your fingers (a pager). Only the page you are on
                     // and the one you are dragging toward are built.
-                    PagerView(width: openWidth, height: openHeight)
+                    PagerView(pager: state.pager, initial: state.tab, width: openWidth, height: openHeight)
                         .environment(\.pageScroll, { state.onPageScroll($0) })
                         .transition(.opacity.animation(.easeOut(duration: 0.12)))
                     HeadBar()
-                        .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.1)))
+                        .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.05)))
                 }
                 // Real glass has a soft bright bevel just inside its edge (light bending at the rim).
                 if glass && !liquid {
@@ -668,8 +669,7 @@ struct NotchRoot: View {
             }
             .frame(width: openWidth, height: openHeight, alignment: .top)
             .clipShape(island)
-            .shadow(color: .black.opacity(open ? 0.55 : 0), radius: 22, y: 14)   // wide ambient shadow
-            .shadow(color: .black.opacity(open ? 0.40 : 0), radius: 4, y: 2)     // tight contact shadow
+            .shadow(color: .black.opacity(open ? 0.50 : 0), radius: 18, y: 10)   // one shadow: each one is an offscreen blur
             .opacity(visible)
 
             if open || state.glow > 0 {
@@ -787,26 +787,43 @@ struct HeadBar: View {
 
 // MARK: Pager
 
-/// All the pages in a row, each exactly one island wide, positioned by `state.pageProgress`.
+/// All the pages in a row, each exactly one island wide, positioned by the pager's progress.
 /// Adding a page means adding a case to `NotchTab` and one line in `page(_:)`.
+/// - Only the pager's own model is observed, so a swipe redraws the pages and nothing else.
+/// - Pages stay alive once built (until the island closes): swiping back never rebuilds a page or replays
+///   its entrance. Only the page showing when the island opened plays the entrance choreography; pages
+///   that arrive by a swipe are simply there, so their content never fades in while they slide.
 struct PagerView: View {
-    @EnvironmentObject var state: NotchState
+    @ObservedObject var pager: PagerModel
     @AppStorage("modules") private var modules = Defaults.modules
+    @State private var initial: NotchTab
+    @State private var built: Set<NotchTab>
     let width: CGFloat
     let height: CGFloat
+
+    init(pager: PagerModel, initial: NotchTab, width: CGFloat, height: CGFloat) {
+        self.pager = pager
+        self.width = width
+        self.height = height
+        _initial = State(initialValue: initial)
+        _built = State(initialValue: [initial])
+    }
 
     var body: some View {
         let _ = modules
         let tabs = NotchTab.enabled
         ZStack {
             ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
-                let delta = CGFloat(index) - state.pageProgress
-                let away = min(1, abs(delta))
-                if abs(delta) < 1.001 {
+                let delta = CGFloat(index) - pager.progress
+                let near = abs(delta) < 1.001
+                if near || built.contains(tab) {
+                    let away = min(1, abs(delta))
                     page(tab)
                         .offset(x: delta * width)
-                        .opacity(1 - Double(away) * 0.55)
+                        .opacity(near ? 1 - Double(away) * 0.55 : 0)
                         .scaleEffect(1 - away * 0.05)
+                        .allowsHitTesting(abs(delta) < 0.5)
+                        .onAppear { built.insert(tab) }
                 }
             }
         }
@@ -815,12 +832,13 @@ struct PagerView: View {
 
     @ViewBuilder
     private func page(_ tab: NotchTab) -> some View {
+        let arrivedBySwipe = tab != initial
         switch tab {
-        case .home: HomeSurface(width: width, height: height)
-        case .timer: TimerSurface(width: width, height: height)
-        case .shelf: ShelfSurface(width: width, height: height)
-        case .clipboard: ClipboardSurface(width: width, height: height)
-        case .system: SystemSurface(width: width, height: height)
+        case .home: HomeSurface(width: width, height: height, startShown: arrivedBySwipe)
+        case .timer: TimerSurface(width: width, height: height, startShown: arrivedBySwipe)
+        case .shelf: ShelfSurface(width: width, height: height, startShown: arrivedBySwipe)
+        case .clipboard: ClipboardSurface(width: width, height: height, startShown: arrivedBySwipe)
+        case .system: SystemSurface(width: width, height: height, startShown: arrivedBySwipe)
         }
     }
 }
@@ -840,7 +858,13 @@ struct HomeSurface: View {
     @EnvironmentObject var state: NotchState
     let width: CGFloat
     let height: CGFloat
-    @State private var shown = false
+    @State private var shown: Bool
+
+    init(width: CGFloat, height: CGFloat, startShown: Bool = false) {
+        self.width = width
+        self.height = height
+        _shown = State(initialValue: startShown)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -851,7 +875,7 @@ struct HomeSurface: View {
                 .padding(.vertical, 6)
                 .frame(width: 580, height: 92)
                 .tile()
-                .reveal(shown, delay: 0.2)
+                .reveal(shown, delay: 0.08)
             Spacer(minLength: 0)
         }
         .frame(width: width, height: height, alignment: .top)
@@ -905,12 +929,12 @@ struct DockTier: View {
                     ForEach(Array(ids.enumerated()), id: \.element) { i, id in
                         AppButton(id: id, editing: editing) { remove(id) }
                             .modifier(Fisheye(index: i))
-                            .pop(shown, index: dist(i), base: 0.42)
+                            .pop(shown, index: dist(i), base: 0.14)
                             .transition(.scale.combined(with: .opacity))
                     }
                     addButton
                         .modifier(Fisheye(index: ids.count))
-                        .pop(shown, index: dist(ids.count), base: 0.42)
+                        .pop(shown, index: dist(ids.count), base: 0.14)
                 }
                 .padding(.horizontal, 20)
             }
@@ -928,7 +952,7 @@ struct DockTier: View {
             .padding(.horizontal, 28)
             .frame(height: 14)
             .padding(.top, 4)
-            .reveal(shown, delay: 0.5)
+            .reveal(shown, delay: 0.22)
         }
     }
 
@@ -974,9 +998,11 @@ struct DockTier: View {
 
 /// Soft shadow under the icon, a faint reflection below the floor line, a glowing dot when the app is
 /// running, a Dock-style bounce on launch, the name on hover.
+/// The icon, the name and the reflection come from AppCatalog (looked up once). This view must stay cheap:
+/// it is redrawn while the row scrolls, and it must not observe the scroll engine itself.
 struct AppButton: View {
     @EnvironmentObject var state: NotchState
-    @EnvironmentObject var scroll: ScrollEngine
+    @Environment(\.scrollEngine) private var scrollEngine
     @ObservedObject private var running = RunningApps.shared
     let id: String
     let editing: Bool
@@ -986,12 +1012,10 @@ struct AppButton: View {
     @State private var bounce = false
 
     var body: some View {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
-            let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        if let app = AppCatalog.shared.entry(for: id) {
             Button {
-                if editing || scroll.dragMoved { return }
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+                if editing || scrollEngine?.dragMoved == true { return }
+                NSWorkspace.shared.openApplication(at: app.url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
                 withAnimation(.interpolatingSpring(stiffness: 260, damping: 7)) { bounce = true }
                 Task {
                     try? await Task.sleep(for: .milliseconds(450))
@@ -1000,20 +1024,14 @@ struct AppButton: View {
                 }
             } label: {
                 VStack(spacing: 3) {
-                    Image(nsImage: icon)
+                    Image(nsImage: app.icon)
                         .resizable()
                         .frame(width: 44, height: 44)
                         .shadow(color: .black.opacity(0.55), radius: 6, y: 3)
                         .offset(y: bounce ? -12 : 0)
-                    Image(nsImage: icon)
+                    Image(nsImage: app.reflection)
                         .resizable()
-                        .frame(width: 44, height: 44)
-                        .scaleEffect(x: 1, y: -1)
-                        .mask(LinearGradient(stops: [.init(color: Color.white.opacity(0.30), location: 0),
-                                                     .init(color: Color.clear, location: 0.32)],
-                                             startPoint: .top, endPoint: .bottom))
-                        .frame(height: 14, alignment: .top)
-                        .clipped()
+                        .frame(width: 44, height: 14)
                         .opacity(hovering ? 0 : 1)
                 }
                 .frame(width: 48)
@@ -1033,7 +1051,7 @@ struct AppButton: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    Text(name)
+                    Text(app.name)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.92))
                         .lineLimit(1)
@@ -1073,7 +1091,13 @@ struct ClipboardSurface: View {
     @ObservedObject private var store = ClipboardStore.shared
     @AppStorage("clipboard") private var enabled = Defaults.clipboard
     @State private var copied: String?
-    @State private var shown = false
+    @State private var shown: Bool
+
+    init(width: CGFloat, height: CGFloat, startShown: Bool = false) {
+        self.width = width
+        self.height = height
+        _shown = State(initialValue: startShown)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1121,7 +1145,7 @@ struct ClipboardSurface: View {
             }
             .frame(width: 580, height: 118)
             .tile()
-            .reveal(shown, delay: 0.18)
+            .reveal(shown, delay: 0.08)
             Spacer(minLength: 0)
         }
         .frame(width: width, height: height, alignment: .top)

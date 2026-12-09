@@ -59,6 +59,19 @@ extension EnvironmentValues {
     }
 }
 
+/// The row's engine, for views that only need to READ it without redrawing on every scroll event
+/// (an @EnvironmentObject would redraw every icon for every event).
+private struct ScrollEngineKey: EnvironmentKey {
+    static let defaultValue: ScrollEngine? = nil
+}
+
+extension EnvironmentValues {
+    var scrollEngine: ScrollEngine? {
+        get { self[ScrollEngineKey.self] }
+        set { self[ScrollEngineKey.self] = newValue }
+    }
+}
+
 // MARK: Engine
 
 /// Drives a horizontal scroller: trackpad swipes on either axis, mouse wheels (one item per notch),
@@ -112,14 +125,24 @@ final class ScrollEngine: ObservableObject {
     private var gestureDecided = false
     private var handsOff = false
     private var owning = false
+    private var lockX: CGFloat = 0
+    private var lockY: CGFloat = 0
+
+    private func push(_ dx: CGFloat) {
+        var step = -dx
+        let next = offset + step
+        if next < 0 || next > maxOffset { step *= 0.4 }         // elastic resistance past the ends
+        offset += step
+    }
 
     /// Returns true when the event was used. Apple's rule for nested scrolling: a horizontal row only takes
     /// horizontal swipes, and a swipe that starts out pushing past the row's end belongs to the parent
-    /// (here: the island's pager), for the whole gesture.
+    /// (here: the island's pager), for the whole gesture. The direction is decided only after the fingers
+    /// have moved a few points (a directional lock), never from the first, noisy event.
     func handle(_ e: NSEvent) -> Bool {
         guard maxOffset > 0 else { return false }
         if e.hasPreciseScrollingDeltas {
-            let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+            let dx = e.fingerDeltaX, dy = e.fingerDeltaY
             let momentumOnly = e.phase.isEmpty && !e.momentumPhase.isEmpty
             if momentumOnly {                                           // the inertia tail of a swipe
                 guard owning else { return false }
@@ -128,24 +151,35 @@ final class ScrollEngine: ObservableObject {
                 scheduleSettle()
                 return true
             }
-            if e.phase == .began || e.phase == .mayBegin { gestureDecided = false; handsOff = false }
-            if !gestureDecided, dx != 0 || dy != 0 {
+            if e.phase == .began || e.phase == .mayBegin {
+                gestureDecided = false
+                handsOff = false
+                lockX = 0
+                lockY = 0
+            }
+            if !gestureDecided {
+                lockX += dx
+                lockY += dy
+                if max(abs(lockX), abs(lockY)) < 4 {                    // still choosing: let the island see it too
+                    if e.phase == .ended || e.phase == .cancelled { gestureDecided = false; handsOff = false }
+                    return false
+                }
                 gestureDecided = true
-                handsOff = abs(dy) > abs(dx)                            // vertical swipes belong to the island
-                    || (dx > 0 && offset <= 0.5)                        // can't go further back
-                    || (dx < 0 && offset >= maxOffset - 0.5)            // can't go further forward
+                handsOff = abs(lockY) > abs(lockX) * 1.1                // vertical swipes belong to the island
+                    || (lockX > 0 && offset <= 0.5)                     // can't go further back
+                    || (lockX < 0 && offset >= maxOffset - 0.5)         // can't go further forward
+                if handsOff { return false }
+                owning = true
+                push(lockX)                                             // the movement made while choosing
+                scheduleSettle()
+                return true
             }
             if handsOff {
                 if e.phase == .ended || e.phase == .cancelled { gestureDecided = false; handsOff = false }
                 return false
             }
             owning = true
-            if dx != 0 {
-                var step = -dx
-                let next = offset + step
-                if next < 0 || next > maxOffset { step *= 0.4 }         // elastic resistance past the ends
-                offset += step
-            }
+            if dx != 0 { push(dx) }
             scheduleSettle()
             return true
         }
@@ -215,6 +249,7 @@ struct HScroller<Content: View>: View {
         let fadeRight = engine.canScrollForward
         content
             .environmentObject(engine)
+            .environment(\.scrollEngine, engine)
             .fixedSize()
             .background(GeometryReader { g in
                 Color.clear

@@ -2,6 +2,21 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.5.0]
+
+The smoothness release. Every change below comes from reading the code for what it costs per frame.
+
+- **Scrolling the dock is cheap now.** Each app icon, name and reflection used to be looked up from the system again on every scroll event (a dozen lookups per frame). They are looked up once, at launch (`AppCatalog`), and the reflection is a small pre-drawn bitmap
+- **A page swipe redraws the pages and nothing else.** The pager's position lives in its own object (`PagerModel`); before, every swipe event re-rendered the entire island
+- **Pages stay alive once built.** Swiping back no longer rebuilds a page or replays its entrance (the content used to fade in while the page was already sliding). Only the page showing when the island opens plays the entrance
+- **Directional lock for two-finger swipes** (dock and pages): nothing moves until the fingers have clearly chosen a direction, so a sideways swipe that starts with a small wobble is no longer read as a vertical one. "Natural scrolling" off is handled too
+- **The edge light no longer re-draws its blur every frame.** The blurred layers are static now (only their opacity breathes), the cursor highlight is a crisp line, and the flash layer exists only while it is visible
+- **Faster entrance.** The whole open choreography now settles in about half the time (the dock icons used to start popping almost half a second late)
+- **One shadow instead of two** on the island, no blend-mode group for the cursor highlight
+- **The charging alert is instant:** it listens to power notifications instead of a 2 s poll, then refreshes once more for the charger's wattage
+- The playback bar glides between its updates instead of stepping
+- Mouse-move and file-drag handlers return early when the cursor is nowhere near the notch (they run for every move and every drag on the Mac)
+
 ## [1.4.0]
 
 - **Scrolling rebuilt at the root:** the panel itself routes every scroll event to the innermost scroller under the pointer (no dependence on SwiftUI hit-testing or event monitors), with a global fallback. Nested scrolling follows Apple's rules: a horizontal row only takes horizontal swipes, and a swipe that starts pushing past its end goes to the island

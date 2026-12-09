@@ -57,3 +57,15 @@ Sources/Notchly
 ## Releases
 
 `Scripts/release.sh X.Y.Z` tags the repo; `.github/workflows/release.yml` builds a universal binary, packages `Notchly.zip` (stable name, used by the installer and updater) and a `.dmg`, and publishes it as the latest release.
+
+
+## Performance rules
+
+The island is redrawn while you scroll, swipe and hover, so these rules keep it smooth:
+
+1. **Observe as little as possible.** A view that observes a model re-renders on every change of it. Fast-changing values (the pager position, the cursor) live in their own small objects (`PagerModel`, `SheenModel`, `ScrollEngine`) so only the views that need them redraw. Views inside the scrolling row read the engine through an environment *reference* (`\.scrollEngine`), not as an observed object.
+2. **Never look things up inside `body`.** Icons, names and other system lookups go through a cache (`AppCatalog`). `body` can run a hundred times a second while scrolling.
+3. **Blurs and shadows are the expensive part.** Each one is an offscreen pass. Keep their content static (animate opacity or position, never the blurred content), use one shadow where one will do, and avoid blend modes that force a group.
+4. **Pages are built once per open and kept.** Only the page showing at open plays its entrance; pages that arrive by a swipe or a tab tap are simply there.
+5. **Do nothing when nothing is near.** Global mouse and drag monitors return before touching anything when the cursor is far from the notch.
+6. **Events, not polling,** wherever the system offers a notification (power, running apps, media apps).

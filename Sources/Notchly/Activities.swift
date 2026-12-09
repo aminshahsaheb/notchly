@@ -230,7 +230,7 @@ struct HomeHero: View {
         }
         .frame(width: 400, height: 84)
         .tile(tint: playing ? music.accent : nil)
-        .dropIn(shown, delay: 0.12)
+        .dropIn(shown, delay: 0.04)
         .parallax(5)
     }
 }
@@ -299,6 +299,7 @@ struct NowPlayingTile: View {
                             Capsule()
                                 .fill(Color.white.opacity(0.92))
                                 .frame(width: max(3, g.size.width * CGFloat(min(1, position / max(duration, 1)))))
+                                .animation(.linear(duration: 0.5), value: position)   // glides between the 2 Hz updates
                         }
                     }
                 Text("-" + Self.format(max(0, duration - position)))
@@ -345,7 +346,13 @@ struct TimerSurface: View {
     @EnvironmentObject var state: NotchState
     let width: CGFloat
     let height: CGFloat
-    @State private var shown = false
+    @State private var shown: Bool
+
+    init(width: CGFloat, height: CGFloat, startShown: Bool = false) {
+        self.width = width
+        self.height = height
+        _shown = State(initialValue: startShown)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -353,7 +360,7 @@ struct TimerSurface: View {
             TimerPanel()
                 .frame(width: 400, height: 150)
                 .tile(tint: nil)
-                .dropIn(shown, delay: 0.12)
+                .dropIn(shown, delay: 0.04)
                 .parallax(4)
             Spacer(minLength: 0)
         }
