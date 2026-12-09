@@ -19,8 +19,9 @@ enum Defaults {
     static let musicWings = true
     static let modules = "home,timer,shelf,clipboard"   // the pages that are switched on (add "system" for the monitor)
     static let smartRim = true
+    static let privacyDots = true
     static let clipboard = false
-    static let keys = ["openWidth", "openHeight", "hoverDelay", "closeDelay", "haptics", "motion", "tab", "apps", "peek", "clipboard", "surface", "musicWings", "modules", "smartRim"]
+    static let keys = ["openWidth", "openHeight", "hoverDelay", "closeDelay", "haptics", "motion", "tab", "apps", "peek", "clipboard", "surface", "musicWings", "modules", "smartRim", "privacyDots"]
 }
 
 @main

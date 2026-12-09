@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage("surface") private var surface = Defaults.surface
     @AppStorage("musicWings") private var musicWings = Defaults.musicWings
     @AppStorage("smartRim") private var smartRim = Defaults.smartRim
+    @AppStorage("privacyDots") private var privacyDots = Defaults.privacyDots
     @AppStorage("modules") private var modules = Defaults.modules
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -29,6 +30,7 @@ struct SettingsView: View {
                 Toggle("Haptic feedback", isOn: $haptics)
                 Toggle("Notch lights up as you approach", isOn: $peek)
                 Toggle("Show music beside the notch while it plays", isOn: $musicWings)
+                Toggle("Show camera and microphone use beside the notch", isOn: $privacyDots)
                 Picker("Opens on", selection: $tab) {
                     ForEach(NotchTab.enabled) { Text($0.title).tag($0.rawValue) }
                 }

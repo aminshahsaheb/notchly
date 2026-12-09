@@ -8,6 +8,39 @@ final class NotchPanel: NSPanel {
     override var canBecomeMain: Bool { false }
     // Allow the panel to sit over the menu bar / notch area.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    // MARK: Scroll routing
+
+    private struct WeakCatcher { weak var view: ScrollCatchView? }
+    private var catchers: [WeakCatcher] = []
+
+    func register(_ view: ScrollCatchView) {
+        catchers.removeAll { $0.view == nil || $0.view === view }
+        catchers.append(WeakCatcher(view: view))
+    }
+
+    func unregister(_ view: ScrollCatchView) {
+        catchers.removeAll { $0.view == nil || $0.view === view }
+    }
+
+    /// Gives a scroll event to the innermost scroller under the point (window coordinates): a scrolling row
+    /// beats the island behind it. Returns true if one of them used the event.
+    @discardableResult
+    func routeScroll(_ event: NSEvent, windowPoint: NSPoint) -> Bool {
+        let hits = catchers.compactMap { $0.view }.filter { v in
+            v.window === self && !v.isHiddenOrHasHiddenAncestor && v.bounds.contains(v.convert(windowPoint, from: nil))
+        }
+        for v in hits.sorted(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) {
+            if v.onScroll?(event) == true { return true }
+        }
+        return false
+    }
+
+    /// Every scroll event that reaches the panel is offered to the scrollers first.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, routeScroll(event, windowPoint: event.locationInWindow) { return }
+        super.sendEvent(event)
+    }
 }
 
 /// The panel is never "active", so without this the very first click would be swallowed.
@@ -29,8 +62,8 @@ final class NotchState: ObservableObject {
     @Published var heroMode: HeroMode = .clock
     /// A charger was just connected: show the compact "wings" for a few seconds.
     @Published var chargingFlash = false
-    /// Live horizontal offset while swiping between pages with two fingers.
-    @Published var pageDrag: CGFloat = 0
+    /// Fractional page index: 1.0 is the second page, 1.4 is a swipe in progress toward the third.
+    @Published var pageProgress: CGFloat = 0
     /// The island's own surface is being pressed (it squishes slightly, like a physical button).
     @Published var pressed = false
     /// When something happens (track change, timer, charger) the edge light flashes.
@@ -38,6 +71,15 @@ final class NotchState: ObservableObject {
     /// Island-level two-finger swipes (set by the controller; scrolling rows pass theirs here).
     var onPageScroll: (NSEvent) -> Bool = { _ in false }
     var requestClose: () -> Void = {}
+
+    /// Go to a page: the pages slide there with a spring (same motion as a finger swipe).
+    func select(_ tab: NotchTab) {
+        let index = NotchTab.enabled.firstIndex(of: tab) ?? 0
+        withAnimation(.spring(duration: 0.45, bounce: 0.18)) {
+            self.tab = tab
+            pageProgress = CGFloat(index)
+        }
+    }
 }
 
 /// Cursor position inside the open island (drives the moving highlight). Separate object so
@@ -115,6 +157,10 @@ final class NotchController {
         // Two-finger swipes on the island (received through AppKit hit-testing, see ScrollCatcher):
         // sideways switches pages, up closes it.
         state.onPageScroll = { [weak self] event in self?.islandScroll(event) ?? false }
+        // If macOS ever delivers the scroll to the app underneath instead of this panel, still follow it.
+        _ = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            MainActor.assumeIsolated { self?.globalScroll(event) }
+        }
         // Dragging a file toward the notch opens the island on the Shelf.
         _ = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
             MainActor.assumeIsolated { self?.fileDragMoved() }
@@ -238,6 +284,7 @@ final class NotchController {
         if open {
             let wanted = NotchTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .home
             state.tab = NotchTab.enabled.contains(wanted) ? wanted : .home
+            state.pageProgress = CGFloat(NotchTab.enabled.firstIndex(of: state.tab) ?? 0)
             WallpaperPalette.shared.refresh()
             state.heroMode = TimerModel.shared.isActive ? .timer : .clock
             let wantsHaptics = (UserDefaults.standard.object(forKey: "haptics") as? Bool) ?? Defaults.haptics
@@ -251,7 +298,6 @@ final class NotchController {
         if !open {
             state.glow = 0
             state.pinned = false
-            state.pageDrag = 0
             state.pressed = false
         }
         state.isOpen = open
@@ -263,7 +309,7 @@ final class NotchController {
         NSSound(named: "Glass")?.play()
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         set(true)
-        state.tab = .timer                                  // show the alert where it lives
+        state.select(.timer)                                // show the alert where it lives
         state.pulseAt = Date()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
@@ -292,14 +338,26 @@ final class NotchController {
         guard NSPasteboard(name: .drag).types?.contains(.fileURL) == true else { return }
         if hotRect.insetBy(dx: -40, dy: -24).contains(NSEvent.mouseLocation) {
             set(true)
-            state.tab = .shelf
+            state.select(.shelf)
         }
     }
 
-    // MARK: Two-finger swipes on the island
+    // MARK: Scrolling
 
-    /// Sideways follows your fingers and switches page past a threshold; swiping up closes the island.
-    /// Rows that scroll by themselves (the app dock) keep their own scrolling.
+    private func globalScroll(_ e: NSEvent) {
+        guard state.isOpen else { return }
+        let p = NSEvent.mouseLocation
+        guard panel.frame.contains(p) else { return }
+        panel.routeScroll(e, windowPoint: panel.convertPoint(fromScreen: p))
+    }
+
+    private var gestureStartProgress: CGFloat = 0
+    private var flick: CGFloat = 0
+
+    /// The island's pager. Two fingers sideways drag the pages with your fingers (the next page slides in
+    /// beside the current one), they rubber-band at the ends and settle on the nearest page, or on the next
+    /// one after a quick flick. Swiping up folds the island away. Scrolling rows (the dock) take their own
+    /// horizontal swipes first and hand over the rest.
     private func islandScroll(_ e: NSEvent) -> Bool {
         guard state.isOpen, e.hasPreciseScrollingDeltas else { return false }
 
@@ -311,16 +369,29 @@ final class NotchController {
         if gestureAxis == nil || e.phase == .began {
             gestureAxis = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? .horizontal : .vertical
             gestureAccum = 0
+            gestureStartProgress = state.pageProgress
+            flick = 0
         }
         guard let axis = gestureAxis else { return false }
         lastHandledScroll = Date()
+        let tabs = NotchTab.enabled
+        let pageWidth = max(1, openSize.width)
 
         switch axis {
         case .horizontal:
             gestureAccum += e.scrollingDeltaX
-            state.pageDrag = max(-140, min(140, gestureAccum))
+            flick = flick * 0.6 + e.scrollingDeltaX * 0.4
+            var p = gestureStartProgress - gestureAccum / pageWidth
+            let maxP = CGFloat(max(0, tabs.count - 1))
+            if p < 0 { p *= 0.35 } else if p > maxP { p = maxP + (p - maxP) * 0.35 }   // rubber band at the ends
+            state.pageProgress = p
+            let nearest = tabs[min(tabs.count - 1, max(0, Int(p.rounded())))]
+            if nearest != state.tab {                         // the page icons follow while you drag
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(.spring(duration: 0.3, bounce: 0.2)) { state.tab = nearest }
+            }
         case .vertical:
-            gestureAccum += -e.scrollingDeltaY              // swiping up is positive
+            gestureAccum += -e.scrollingDeltaY                // swiping up is positive
             if gestureAccum > 70 {
                 gestureAxis = nil
                 swallowMomentum = true
@@ -329,26 +400,23 @@ final class NotchController {
             }
         }
         if e.phase == .ended || e.phase == .cancelled {
-            if axis == .horizontal { commitPageSwipe() }
+            if axis == .horizontal { settlePager(tabs) }
             gestureAxis = nil
             swallowMomentum = true
         }
         return true
     }
 
-    private func commitPageSwipe() {
-        let tabs = NotchTab.enabled
-        var target = state.tab
-        if abs(state.pageDrag) > 60, let i = tabs.firstIndex(of: state.tab) {
-            let next = state.pageDrag < 0 ? i + 1 : i - 1      // fingers moving left → next page
-            if tabs.indices.contains(next) { target = tabs[next] }
-        }
-        if target != state.tab {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
-        withAnimation(.spring(duration: 0.4, bounce: 0.25)) {
-            state.tab = target
-            state.pageDrag = 0
+    private func settlePager(_ tabs: [NotchTab]) {
+        let start = Int(gestureStartProgress.rounded())
+        var target = Int(state.pageProgress.rounded())
+        if abs(flick) > 6 { target = start + (flick < 0 ? 1 : -1) }          // a quick flick moves one page
+        target = min(tabs.count - 1, max(0, target))
+        let tab = tabs[target]
+        if tab != state.tab { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        withAnimation(.spring(duration: 0.45, bounce: 0.18)) {
+            state.tab = tab
+            state.pageProgress = CGFloat(target)
         }
     }
 }

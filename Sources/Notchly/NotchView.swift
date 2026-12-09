@@ -536,6 +536,7 @@ struct NotchRoot: View {
     @ObservedObject private var timer = TimerModel.shared
     @ObservedObject private var music = NowPlayingModel.shared
     @ObservedObject private var wallpaper = WallpaperPalette.shared
+    @ObservedObject private var privacy = PrivacyModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("openWidth") private var storedWidth = Defaults.openWidth
     @AppStorage("openHeight") private var storedHeight = Defaults.openHeight
@@ -573,6 +574,7 @@ struct NotchRoot: View {
 
     var body: some View {
         let _ = modules                                   // re-evaluate when pages are switched on or off
+        let _ = privacy.active                            // ...and when a camera or microphone starts or stops
         let open = state.isOpen
         // Compact state (like the Dynamic Island): while a live activity runs, the closed notch grows wings;
         // a second activity splits off as a small bubble.
@@ -645,24 +647,11 @@ struct NotchRoot: View {
                     }
                     Sheen()
                         .frame(width: openWidth, height: openHeight)
-                    // Pages follow your fingers while you swipe sideways.
-                    ZStack {
-                        Group {
-                            switch state.tab {
-                            case .home: HomeSurface(width: openWidth, height: openHeight)
-                            case .timer: TimerSurface(width: openWidth, height: openHeight)
-                            case .shelf: ShelfSurface(width: openWidth, height: openHeight)
-                            case .clipboard: ClipboardSurface(width: openWidth, height: openHeight)
-                            case .system: SystemSurface(width: openWidth, height: openHeight)
-                            }
-                        }
-                        .id(state.tab)
-                        .transition(.blurScale)
-                    }
-                    .environment(\.pageScroll, { state.onPageScroll($0) })
-                    .offset(x: state.pageDrag * 0.5)
-                    .opacity(1 - Double(min(abs(state.pageDrag), 160)) / 360)
-                    .transition(.opacity.animation(.easeOut(duration: 0.12)))
+                    // The pages sit side by side and slide with your fingers (a pager). Only the page you are on
+                    // and the one you are dragging toward are built.
+                    PagerView(width: openWidth, height: openHeight)
+                        .environment(\.pageScroll, { state.onPageScroll($0) })
+                        .transition(.opacity.animation(.easeOut(duration: 0.12)))
                     HeadBar()
                         .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.1)))
                 }
@@ -732,7 +721,7 @@ struct HeadBar: View {
                 Button {
                     guard state.tab != t else { return }
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    withAnimation(.spring(duration: 0.38, bounce: 0.25)) { state.tab = t }
+                    state.select(t)
                 } label: {
                     Image(systemName: t.symbol)
                         .font(.system(size: 12.5, weight: .semibold))
@@ -793,6 +782,46 @@ struct HeadBar: View {
         }
         .padding(.horizontal, 16)
         .frame(width: state.notch.width + NotchTab.headExtra, height: state.notch.height)
+    }
+}
+
+// MARK: Pager
+
+/// All the pages in a row, each exactly one island wide, positioned by `state.pageProgress`.
+/// Adding a page means adding a case to `NotchTab` and one line in `page(_:)`.
+struct PagerView: View {
+    @EnvironmentObject var state: NotchState
+    @AppStorage("modules") private var modules = Defaults.modules
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let _ = modules
+        let tabs = NotchTab.enabled
+        ZStack {
+            ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
+                let delta = CGFloat(index) - state.pageProgress
+                let away = min(1, abs(delta))
+                if abs(delta) < 1.001 {
+                    page(tab)
+                        .offset(x: delta * width)
+                        .opacity(1 - Double(away) * 0.55)
+                        .scaleEffect(1 - away * 0.05)
+                }
+            }
+        }
+        .frame(width: width, height: height)
+    }
+
+    @ViewBuilder
+    private func page(_ tab: NotchTab) -> some View {
+        switch tab {
+        case .home: HomeSurface(width: width, height: height)
+        case .timer: TimerSurface(width: width, height: height)
+        case .shelf: ShelfSurface(width: width, height: height)
+        case .clipboard: ClipboardSurface(width: width, height: height)
+        case .system: SystemSurface(width: width, height: height)
+        }
     }
 }
 

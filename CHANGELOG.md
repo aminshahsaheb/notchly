@@ -2,6 +2,14 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.4.0]
+
+- **Scrolling rebuilt at the root:** the panel itself routes every scroll event to the innermost scroller under the pointer (no dependence on SwiftUI hit-testing or event monitors), with a global fallback. Nested scrolling follows Apple's rules: a horizontal row only takes horizontal swipes, and a swipe that starts pushing past its end goes to the island
+- **Pages are a real pager:** all pages sit side by side and slide with your fingers; the next page slides in beside the current one, rubber band at the ends, snap to the nearest page, a flick moves one page. Adding a page is one enum case and one line
+- **Charging alert redesigned:** a battery that fills with green liquid, the percentage, the charger's wattage
+- **Privacy indicators:** microphone (orange) and camera (green) in use, beside the notch
+- README: a real preview image
+
 ## [1.3.0]
 
 - **Smart edge light:** colour follows what is happening (music artwork, amber timer, green charging, otherwise the wallpaper behind the notch); a highlight follows the cursor; the light breathes and flashes on events. Settings → Smart edge light

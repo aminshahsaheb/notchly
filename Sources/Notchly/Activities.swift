@@ -14,7 +14,7 @@ func openApp(_ bundleID: String, then state: NotchState) {
 
 // MARK: Live activities
 
-enum ActivityKind { case timer, charging, music }
+enum ActivityKind { case timer, charging, privacy, music }
 
 /// Everything currently live, most important first. The first becomes the notch's wings; a second one
 /// splits off as a small detached bubble (the Dynamic Island's "minimal" state).
@@ -24,8 +24,37 @@ func activeKinds(state: NotchState, musicWings: Bool) -> [ActivityKind] {
     let t = TimerModel.shared
     if t.isActive || t.phase == .finished { kinds.append(.timer) }
     if state.chargingFlash { kinds.append(.charging) }
+    let privacyOn = (UserDefaults.standard.object(forKey: "privacyDots") as? Bool) ?? Defaults.privacyDots
+    if privacyOn && PrivacyModel.shared.active { kinds.append(.privacy) }
     if musicWings && NowPlayingModel.shared.isPlaying { kinds.append(.music) }
     return kinds
+}
+
+/// A small battery that fills with green liquid when it appears (the charging alert).
+struct BatteryGlyph: View {
+    let level: Double
+    @State private var filled = false
+
+    var body: some View {
+        HStack(spacing: 1.5) {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                    .fill(LinearGradient(colors: [DS.green, DS.green.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: filled ? max(3, 20.4 * CGFloat(level)) : 3, height: 8.4)
+                    .padding(.leading, 1.8)
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .shadow(color: .black.opacity(0.4), radius: 1)
+                    .frame(maxWidth: .infinity)
+            }
+            .frame(width: 24, height: 12)
+            Capsule().fill(Color.white.opacity(0.55)).frame(width: 1.5, height: 4)
+        }
+        .onAppear { withAnimation(.spring(duration: 0.9, bounce: 0.15).delay(0.15)) { filled = true } }
+    }
 }
 
 /// The secondary activity: a black bubble that sits just beside the wings.
@@ -33,6 +62,7 @@ struct ActivityBubble: View {
     let kind: ActivityKind
     @ObservedObject private var timer = TimerModel.shared
     @ObservedObject private var music = NowPlayingModel.shared
+    @ObservedObject private var privacy = PrivacyModel.shared
 
     var body: some View {
         ZStack {
@@ -50,6 +80,10 @@ struct ActivityBubble: View {
                 .frame(width: 20, height: 20)
             case .charging:
                 Image(systemName: "bolt.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(DS.green)
+            case .privacy:
+                Image(systemName: privacy.cameraInUse ? "video.fill" : "mic.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(privacy.cameraInUse ? DS.green : DS.amber)
             case .music:
                 Group {
                     if let image = music.artwork {
@@ -68,13 +102,13 @@ struct ActivityBubble: View {
 // MARK: Compact wings (the Dynamic Island's compact state)
 
 /// What the notch shows while it is closed and something is going on: the compact "wings" beside the
-/// camera. Priority: timer, then a charger plug-in, then music. Content hugs the outer ends, like iOS.
+/// camera. Content hugs the outer ends, like iOS.
 struct CompactWings: View {
     @EnvironmentObject var state: NotchState
     @ObservedObject private var timer = TimerModel.shared
     @ObservedObject private var battery = BatteryModel.shared
     @ObservedObject private var music = NowPlayingModel.shared
-
+    @ObservedObject private var privacy = PrivacyModel.shared
     let kind: ActivityKind
 
     var body: some View {
@@ -101,10 +135,17 @@ struct CompactWings: View {
             }
             .frame(width: 18, height: 18)
         case .charging:
-            Image(systemName: "bolt.fill")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(DS.green)
-                .shadow(color: DS.green.opacity(0.7), radius: 4)
+            BatteryGlyph(level: Double(battery.percent) / 100)
+        case .privacy:
+            HStack(spacing: 3) {
+                if privacy.cameraInUse {
+                    Image(systemName: "video.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.green)
+                }
+                if privacy.micInUse {
+                    Image(systemName: "mic.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.amber)
+                }
+            }
+            .shadow(color: (privacy.cameraInUse ? DS.green : DS.amber).opacity(0.7), radius: 4)
         case .music:
             Group {
                 if let image = music.artwork {
@@ -128,9 +169,21 @@ struct CompactWings: View {
                 .monospacedDigit()
                 .foregroundStyle(timer.phase == .paused ? DS.amber.opacity(0.6) : DS.amber)
         case .charging:
-            Text("\(battery.percent)%")
-                .font(.system(size: 12, weight: .semibold))
-                .monospacedDigit()
+            VStack(alignment: .trailing, spacing: -1) {
+                Text("\(battery.percent)%")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                if let watts = battery.watts {
+                    Text("\(watts)W")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(DS.green)
+                }
+            }
+        case .privacy:
+            Circle()
+                .fill(privacy.cameraInUse ? DS.green : DS.amber)
+                .frame(width: 7, height: 7)
+                .shadow(color: (privacy.cameraInUse ? DS.green : DS.amber).opacity(0.9), radius: 4)
         case .music:
             Waveform(color: music.accent)
         }

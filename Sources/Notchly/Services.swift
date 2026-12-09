@@ -1,5 +1,7 @@
 import AppKit
 import IOKit.ps
+import CoreAudio
+import CoreMediaIO
 
 /// In-memory clipboard history (never written to disk). Skips items marked concealed/transient
 /// (password managers). Polls only the cheap integer changeCount.
@@ -88,6 +90,9 @@ final class BatteryModel: ObservableObject {
     @Published private(set) var isCharging = false
     @Published private(set) var isPluggedIn = false
     @Published private(set) var hasBattery = false
+    /// The charger's power in watts and the estimated minutes to a full battery (while plugged in).
+    @Published private(set) var watts: Int?
+    @Published private(set) var minutesToFull: Int?
     /// Called once when a charger is connected.
     var onPlugIn: (() -> Void)?
     private var readOnce = false
@@ -113,6 +118,13 @@ final class BatteryModel: ObservableObject {
             if !hasBattery { hasBattery = true }
             if percent != newPercent { percent = newPercent }
             if isCharging != charging { isCharging = charging }
+            let toFull = (info[kIOPSTimeToFullChargeKey] as? Int).flatMap { $0 > 0 ? $0 : nil }
+            if minutesToFull != toFull { minutesToFull = toFull }
+            var adapterWatts: Int?
+            if plugged, let details = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any] {
+                adapterWatts = details[kIOPSPowerAdapterWattsKey] as? Int
+            }
+            if watts != adapterWatts { watts = adapterWatts }
             if isPluggedIn != plugged {
                 isPluggedIn = plugged
                 if plugged && readOnce { onPlugIn?() }
@@ -206,5 +218,71 @@ final class TimerModel: ObservableObject {
         if s != seconds { seconds = s }
         let f = total > 0 ? remaining / total : 0
         if abs(f - remainingFraction) > 0.002 { remainingFraction = f }
+    }
+}
+
+/// Whether the camera or the microphone is in use by any app (like iOS's green and orange dots).
+/// Polled every two seconds; reading this needs no permission.
+@MainActor
+final class PrivacyModel: ObservableObject {
+    static let shared = PrivacyModel()
+    @Published private(set) var micInUse = false
+    @Published private(set) var cameraInUse = false
+    private var timer: Timer?
+
+    var active: Bool { micInUse || cameraInUse }
+
+    private init() {
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    func refresh() {
+        let mic = Self.micRunning()
+        let camera = Self.cameraRunning()
+        if micInUse != mic { micInUse = mic }
+        if cameraInUse != camera { cameraInUse = camera }
+    }
+
+    nonisolated static func micRunning() -> Bool {
+        var deviceID = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID) == noErr,
+              deviceID != 0 else { return false }
+        var running: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                                             mScope: kAudioObjectPropertyScopeGlobal,
+                                             mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &running) == noErr else { return false }
+        return running != 0
+    }
+
+    nonisolated static func cameraRunning() -> Bool {
+        let system = CMIOObjectID(kCMIOObjectSystemObject)
+        var address = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+                                                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                                                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+        var dataSize: UInt32 = 0
+        guard CMIOObjectGetPropertyDataSize(system, &address, 0, nil, &dataSize) == 0, dataSize > 0 else { return false }
+        let count = Int(dataSize) / MemoryLayout<CMIODeviceID>.size
+        var devices = [CMIODeviceID](repeating: 0, count: count)
+        var used: UInt32 = 0
+        guard CMIOObjectGetPropertyData(system, &address, 0, nil, dataSize, &used, &devices) == 0 else { return false }
+        for device in devices {
+            var running: UInt32 = 0
+            var runningUsed: UInt32 = 0
+            var runningAddress = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
+                                                           mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                                                           mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+            if CMIOObjectGetPropertyData(device, &runningAddress, 0, nil, UInt32(MemoryLayout<UInt32>.size), &runningUsed, &running) == 0,
+               running != 0 { return true }
+        }
+        return false
     }
 }

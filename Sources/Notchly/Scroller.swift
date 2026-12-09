@@ -12,6 +12,18 @@ final class ScrollCatchView: NSView {
 
     override var acceptsFirstResponder: Bool { false }
 
+    // The panel keeps a list of these views and routes scroll events to the innermost one under the
+    // pointer by itself (NotchPanel.sendEvent), which does not depend on how SwiftUI hit-tests.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        (window as? NotchPanel)?.register(self)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        (window as? NotchPanel)?.unregister(self)
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard NSApp.currentEvent?.type == .scrollWheel else { return nil }
         return super.hitTest(point)
@@ -97,26 +109,54 @@ final class ScrollEngine: ObservableObject {
         withAnimation(.spring(duration: 0.5, bounce: 0.18)) { offset = target }
     }
 
-    /// Returns true when the event was used.
+    private var gestureDecided = false
+    private var handsOff = false
+    private var owning = false
+
+    /// Returns true when the event was used. Apple's rule for nested scrolling: a horizontal row only takes
+    /// horizontal swipes, and a swipe that starts out pushing past the row's end belongs to the parent
+    /// (here: the island's pager), for the whole gesture.
     func handle(_ e: NSEvent) -> Bool {
         guard maxOffset > 0 else { return false }
-        // Either axis scrolls it (a vertical swipe or a plain mouse wheel moves the row sideways).
-        let raw = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
         if e.hasPreciseScrollingDeltas {
-            if raw != 0 {
-                var step = -raw
+            let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+            let momentumOnly = e.phase.isEmpty && !e.momentumPhase.isEmpty
+            if momentumOnly {                                           // the inertia tail of a swipe
+                guard owning else { return false }
+                if dx != 0 { offset += (offset < 0 || offset > maxOffset) ? -dx * 0.4 : -dx }
+                if e.momentumPhase == .ended || e.momentumPhase == .cancelled { owning = false }
+                scheduleSettle()
+                return true
+            }
+            if e.phase == .began || e.phase == .mayBegin { gestureDecided = false; handsOff = false }
+            if !gestureDecided, dx != 0 || dy != 0 {
+                gestureDecided = true
+                handsOff = abs(dy) > abs(dx)                            // vertical swipes belong to the island
+                    || (dx > 0 && offset <= 0.5)                        // can't go further back
+                    || (dx < 0 && offset >= maxOffset - 0.5)            // can't go further forward
+            }
+            if handsOff {
+                if e.phase == .ended || e.phase == .cancelled { gestureDecided = false; handsOff = false }
+                return false
+            }
+            owning = true
+            if dx != 0 {
+                var step = -dx
                 let next = offset + step
-                if next < 0 || next > maxOffset { step *= 0.4 }      // elastic resistance past the edges
+                if next < 0 || next > maxOffset { step *= 0.4 }         // elastic resistance past the ends
                 offset += step
             }
             scheduleSettle()
-        } else if raw != 0 {
-            settleTask?.cancel()
-            let unit = pitch > 0 ? pitch : 40
-            let base = (offset / unit).rounded() * unit
-            let target = snapped(base + (raw > 0 ? -unit : unit))    // one item per wheel notch
-            withAnimation(.spring(duration: 0.38, bounce: 0.12)) { offset = target }
+            return true
         }
+        // A plain mouse wheel: one item per notch, either axis.
+        let raw = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
+        guard raw != 0 else { return true }
+        settleTask?.cancel()
+        let unit = pitch > 0 ? pitch : 40
+        let base = (offset / unit).rounded() * unit
+        let target = snapped(base + (raw > 0 ? -unit : unit))
+        withAnimation(.spring(duration: 0.38, bounce: 0.12)) { offset = target }
         return true
     }
 

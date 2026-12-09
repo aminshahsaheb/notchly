@@ -5,7 +5,7 @@
 # Notchly
 
 **The MacBook notch, grown up.**<br>
-A liquid-black island that flows out of the notch — clock, playback, apps and clipboard, one hover away.
+A glass island that flows out of the notch — now playing, timer, shelf, apps and clipboard, one hover away.
 
 [![Latest release](https://img.shields.io/github/v/release/aminshahsaheb/notchly?style=flat-square&color=7c6cff)](https://github.com/aminshahsaheb/notchly/releases/latest)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111?style=flat-square)](#requirements)
@@ -45,6 +45,7 @@ The Terminal command above avoids this prompt entirely.
 | Move the cursor toward the notch | The notch's outline lights up |
 | Touch the notch | The island grows out of it |
 | Move away | It folds back into the notch |
+| Swipe two fingers sideways | The pages slide with your fingers (rubber band at the ends, snap to the nearest page, a flick moves one page) |
 | Swipe, scroll or drag the app row | Scrolls with snapping and a soft bounce |
 | Click **Edit** | Icons wiggle — tap **−** to remove, **+** to add |
 | Click **⚙︎** on the island | Settings |
@@ -61,6 +62,8 @@ The Terminal command above avoids this prompt entirely.
 - **A smart edge light** — it takes its colour from what is happening: the artwork while music plays, amber for a timer, green while charging, otherwise the wallpaper behind the notch; it brightens where your cursor is and flashes on events
 - **Now playing** from Music and Spotify: artwork, title, progress, controls; the artwork's colour tints the tile
 - **Live activities** — a running timer, a charger plug-in or music grows compact "wings" beside the closed notch, like the Dynamic Island; a second activity splits off as a small bubble; the island opens by itself when a timer ends
+- **Privacy indicators** — an orange microphone or a green camera icon appears beside the notch while any app is using them, like on the iPhone
+- **Charging alert** — plug in the charger and a battery fills with green beside the notch, with the percentage and the charger's wattage
 - **Shelf** — drag a file toward the notch, it opens and waits; drag it out later anywhere
 - **System** (optional page) — CPU, memory and network with live graphs
 - **Make it yours** — switch pages on or off, reorder the app dock, choose the surface and motion in Settings

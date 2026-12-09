@@ -35,6 +35,8 @@ Sources/Notchly
 
 **Smart edge light.** `RimLight` is an angular gradient whose colours come from `RimPalette` (timer, charging, music artwork, or `WallpaperPalette`: three colours sampled from the top strip of the desktop picture). A bright wedge points at the cursor, the light breathes, and `NotchState.pulseAt` makes it flash.
 
+**Scroll routing and the pager.** `NotchPanel.sendEvent` offers every scroll event to the registered `ScrollCatchView`s under the pointer, innermost first, so a scrolling row beats the island behind it and nothing depends on SwiftUI hit-testing. A row that can't use an event (everything fits, a vertical swipe, a swipe past its end) returns false and the island's pager takes it. `PagerView` lays the pages side by side by `NotchState.pageProgress`; a finger swipe changes that number directly and `NotchState.select(_:)` animates it.
+
 **Scroller.** SwiftUI's `ScrollView` can't snap to items, accept vertical swipes on a horizontal row, or work reliably inside a non-key panel. `ScrollEngine` listens to scroll events itself, snaps to the nearest icon with a spring, bounces at the edges and supports click-and-drag.
 
 **Updater.** `GET /releases/latest` → compare `tag_name` with `CFBundleShortVersionString` → notify once per version → on request, download `Notchly.zip`, unzip with `ditto`, and hand off to a small shell script that waits for the app to quit, swaps the bundle and relaunches.
