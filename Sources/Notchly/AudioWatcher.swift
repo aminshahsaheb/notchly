@@ -1,7 +1,6 @@
 import AppKit
 import CoreAudio
 import Darwin
-import IOKit
 
 /// Finds out which app is making sound right now, whatever it is (a browser tab, a video player, a call).
 ///
@@ -95,9 +94,21 @@ final class AudioWatcher {
     /// while a video is paused. A player that is really playing also tells macOS not to sleep (video players
     /// hold a "prevent display sleep" assertion, browsers and call apps a "prevent idle sleep" one) and lets
     /// go of it when paused. So an app counts as playing only while it makes sound AND holds such an assertion.
-    private static func ownersHoldingSleepAssertions() -> Set<String> {
+    ///
+    /// IOKit's `IOPMCopyAssertionsByProcess` is looked up by name at run time: its header is not visible to
+    /// Swift on every SDK, and a missing function must not stop the app from building or running.
+    private typealias CopyAssertions = @convention(c) (UnsafeMutableRawPointer?) -> Int32
+    private static let copyAssertions: CopyAssertions? = {
+        guard let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
+              let symbol = dlsym(handle, "IOPMCopyAssertionsByProcess") else { return nil }
+        return unsafeBitCast(symbol, to: CopyAssertions.self)
+    }()
+
+    /// nil when macOS does not offer the information (then sound alone decides).
+    private static func ownersHoldingSleepAssertions() -> Set<String>? {
+        guard let copy = copyAssertions else { return nil }
         var raw: Unmanaged<CFDictionary>?
-        guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess, let cf = raw?.takeRetainedValue() else { return [] }
+        guard copy(&raw) == 0, let cf = raw?.takeRetainedValue() else { return [] }
         let dict = cf as NSDictionary
         let wanted: Set<String> = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep", "NoDisplaySleepAssertion",
                                    "NoIdleSleepAssertion", "PreventSystemSleep"]
@@ -155,7 +166,7 @@ final class AudioWatcher {
         guard !owners.isEmpty else { return [] }
         let hidden = ignoredSet()
         let awake = ownersHoldingSleepAssertions()
-        return owners.filter { awake.contains($0) && !hidden.contains($0) }
+        return owners.filter { (awake?.contains($0) ?? true) && !hidden.contains($0) }
     }
 
     /// Browsers and Electron apps play sound from helper processes ("com.google.Chrome.helper"); this walks

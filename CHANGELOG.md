@@ -2,7 +2,11 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
-## [1.6.1]
+## [1.6.2]
+
+- Fixes the build of 1.6.1, which never shipped (`IOPMCopyAssertionsByProcess` was not visible to the compiler; it is now looked up at run time, and if macOS does not offer it the island falls back to going by sound alone). Everything listed under 1.6.1 is in this release
+
+## [1.6.1] (never shipped: the build failed, see 1.6.2)
 
 - **No more ghost of the Apps page on the Timer page.** The dock row was not cut at its tile's edges, so its far end (Calculator, Books, +) spilled out of the tile, and when the page slid away it was still visible on the next one. The row is now cut exactly at the tile (with the soft fade there), and every page is cut at its own edges
 - **A paused video no longer keeps the notch lit.** An open audio stream is not the same as playing (many players keep it open, silent, while paused). An app now counts as playing only while it makes sound *and* holds a "keep the Mac awake" assertion, which players hold while playing and release when paused
