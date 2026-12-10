@@ -246,10 +246,20 @@ struct NowPlayingTile: View {
                     Text(track.title)
                         .font(.system(size: 14.5, weight: .semibold))
                         .lineLimit(1)
-                    Text(track.artist.isEmpty ? track.album : track.artist)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if let issue = music.issue {
+                        Button { (issue == .accessibility ? PrivacyPane.accessibility : PrivacyPane.automation).open() } label: {
+                            Text(issueText(issue))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color.orange)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(track.artist.isEmpty ? track.album : track.artist)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     if music.hasPosition && track.duration > 0 { progress(duration: track.duration) }
                     else if track.source == .system {
                         HStack(spacing: 8) {
@@ -275,6 +285,13 @@ struct NowPlayingTile: View {
                 }
             }
             .padding(.horizontal, 12)
+        }
+    }
+
+    private func issueText(_ issue: NowPlayingModel.ControlIssue) -> String {
+        switch issue {
+        case .automation(let app): return "Allow Notchly to control \(app): tap to open Settings"
+        case .accessibility: return "Allow Accessibility to control this app: tap to open Settings"
         }
     }
 

@@ -1,0 +1,57 @@
+import AppKit
+import ApplicationServices
+import Darwin
+
+/// The permissions the transport buttons can need, asked for properly. Until now a refused permission made
+/// the buttons do nothing at all, silently.
+
+/// Control of Music and Spotify goes through Apple events ("Automation" in Privacy & Security).
+enum Automation {
+    private typealias DetermineFn = @convention(c) (UnsafeRawPointer?, UInt32, UInt32, UInt8) -> Int32
+
+    /// `AEDeterminePermissionToAutomateTarget`, looked up by name at run time like the other system calls
+    /// whose headers are not visible to Swift on every SDK.
+    private static let determine: DetermineFn? = {
+        guard let handle = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY),
+              let symbol = dlsym(handle, "AEDeterminePermissionToAutomateTarget") else { return nil }
+        return unsafeBitCast(symbol, to: DetermineFn.self)
+    }()
+
+    /// 0 means allowed; -1743 refused; -1744 not asked yet; -600 the app is not running.
+    static func status(_ bundleID: String, ask: Bool) -> Int32 {
+        guard let determine else { return 0 }                  // can't ask: let the Apple event decide
+        let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
+        guard let descriptor = target.aeDesc else { return -600 }
+        return determine(UnsafeRawPointer(descriptor), 0x2A2A2A2A, 0x2A2A2A2A, ask ? 1 : 0)   // '****', '****'
+    }
+
+    /// With `ask`, macOS shows its "Notchly wants to control Music" prompt the first time and this waits for
+    /// the answer, so it runs off the main thread.
+    static func allowed(_ bundleID: String, ask: Bool) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: status(bundleID, ask: ask) == 0)
+            }
+        }
+    }
+}
+
+/// Sending the system media keys to other apps (a browser tab, a video) needs Accessibility.
+enum Accessibility {
+    static var trusted: Bool { AXIsProcessTrusted() }
+
+    static func ask() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary)
+    }
+}
+
+enum PrivacyPane {
+    case automation, accessibility
+
+    func open() {
+        let name = self == .automation ? "Privacy_Automation" : "Privacy_Accessibility"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(name)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

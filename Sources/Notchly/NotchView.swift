@@ -539,6 +539,7 @@ struct NotchRoot: View {
     @ObservedObject private var wallpaper = WallpaperPalette.shared
     @ObservedObject private var privacy = PrivacyModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("openWidth") private var storedWidth = Defaults.openWidth
     @AppStorage("openHeight") private var storedHeight = Defaults.openHeight
     @AppStorage("motion") private var motionRaw = Defaults.motion
@@ -550,8 +551,9 @@ struct NotchRoot: View {
     private var openWidth: CGFloat { CGFloat(max(storedWidth, Defaults.minWidth)) }
     private var openHeight: CGFloat { CGFloat(max(storedHeight, Defaults.minHeight)) }
     private var motion: Motion { Motion(rawValue: motionRaw) ?? .smooth }
-    private var glass: Bool { surfaceRaw != "obsidian" }
-    private var liquid: Bool { surfaceRaw == "liquid" }
+    // "Reduce transparency" in Accessibility settings turns the glass into the opaque Obsidian surface.
+    private var glass: Bool { surfaceRaw != "obsidian" && !reduceTransparency }
+    private var liquid: Bool { surfaceRaw == "liquid" && !reduceTransparency }
     // Width and height progress are animated separately (see Motion.width / Motion.height).
     @State private var wProgress: CGFloat = 0
     @State private var hProgress: CGFloat = 0

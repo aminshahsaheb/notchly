@@ -33,6 +33,13 @@ final class NowPlayingModel: ObservableObject {
         var bundleID: String = ""    // set for `.system` tracks: the app that is making the sound
     }
 
+    /// Why the transport buttons did nothing; the hero tile shows it with a way to fix it.
+    enum ControlIssue: Equatable {
+        case automation(app: String)         // macOS refused to let Notchly control Music / Spotify
+        case accessibility                   // posting media keys to other apps needs Accessibility
+    }
+    @Published private(set) var issue: ControlIssue?
+
     @Published private(set) var track: Track?
     @Published private(set) var isPlaying = false
     @Published private(set) var artwork: NSImage?
@@ -187,17 +194,55 @@ final class NowPlayingModel: ObservableObject {
         case previous = "previous track"
     }
 
-    /// Talks to the app that is playing; falls back to the system media keys.
+    /// Music and Spotify are controlled directly (Apple events, which need the Automation permission);
+    /// anything else only through the system media keys (which need Accessibility). A refused permission
+    /// is shown in the hero tile instead of failing silently.
     func send(_ key: MediaKey) {
-        guard let source = track?.source, source != .system else { MediaKey.send(key); return }
+        issue = nil
+        guard let source = track?.source, source != .system else {
+            if Accessibility.trusted { MediaKey.send(key) } else { issue = .accessibility; Accessibility.ask() }
+            return
+        }
         let command: Command = key == .playPause ? .playPause : (key == .next ? .next : .previous)
+        let bundleID = source == .music ? "com.apple.Music" : "com.spotify.client"
         Task {
-            let result = await Self.osascript("tell application \"\(source.appName)\" to \(command.rawValue)")
-            if result == nil { MediaKey.send(key) }
+            // Ask macOS first: the first time this shows the "control Music?" prompt, afterwards it tells
+            // us right away when the answer was no.
+            guard await Automation.allowed(bundleID, ask: true) else { issue = .automation(app: source.appName); return }
+            let run = await Self.osascriptDetailed("tell application \"\(source.appName)\" to \(command.rawValue)")
+            if run.status == 0 {
+                if key == .playPause { isPlaying.toggle() }                    // the app's notification confirms it
+            } else if run.error.contains("-1743") {
+                issue = .automation(app: source.appName)
+            } else if Accessibility.trusted {
+                MediaKey.send(key)
+            }
         }
     }
 
     // MARK: AppleScript (off the main thread)
+
+    /// Like `osascript`, but also returns the exit status and the error text (to recognise a refused permission).
+    nonisolated static func osascriptDetailed(_ source: String) async -> (status: Int32, output: String, error: String) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<(status: Int32, output: String, error: String), Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                process.arguments = ["-e", source]
+                let out = Pipe()
+                let err = Pipe()
+                process.standardOutput = out
+                process.standardError = err
+                do { try process.run() } catch { continuation.resume(returning: (-1, "", "\(error)")); return }
+                let outData = out.fileHandleForReading.readDataToEndOfFile()
+                let errData = err.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                continuation.resume(returning: (process.terminationStatus,
+                                                String(decoding: outData, as: UTF8.self),
+                                                String(decoding: errData, as: UTF8.self)))
+            }
+        }
+    }
 
     nonisolated static func osascript(_ source: String) async -> String? {
         await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in

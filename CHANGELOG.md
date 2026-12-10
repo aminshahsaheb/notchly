@@ -2,6 +2,12 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.6.3]
+
+- **The play, previous and next buttons no longer fail silently.** They need a permission (Automation for Music and Spotify, Accessibility for other apps' media keys) and, when macOS had refused it, they simply did nothing. Notchly now asks properly the first time, and when a permission is missing the hero tile says which one and opens the right System Settings page when tapped. New **Permissions** section in Settings with a button for each
+- The play/pause icon flips immediately when you press it (the app's own notification then confirms)
+- **Reduce transparency** (Accessibility settings) now turns the glass into the opaque Obsidian surface
+
 ## [1.6.2]
 
 - Fixes the build of 1.6.1, which never shipped (`IOPMCopyAssertionsByProcess` was not visible to the compiler; it is now looked up at run time, and if macOS does not offer it the island falls back to going by sound alone). Everything listed under 1.6.1 is in this release

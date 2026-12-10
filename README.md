@@ -92,6 +92,18 @@ Needs macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`). No 
 
 macOS 14 Sonoma or newer · Apple silicon or Intel.
 
+## Permissions
+
+Notchly asks for nothing at install. Some buttons need a permission the first time you use them, and the island tells you which one when it is missing:
+
+| Permission | Needed for | Where |
+| --- | --- | --- |
+| Automation (Music, Spotify) | play, previous, next, and the artwork and position of the song | System Settings → Privacy & Security → Automation |
+| Accessibility | play, previous, next for other apps (a browser tab, a video) through the system media keys | System Settings → Privacy & Security → Accessibility |
+| Microphone and camera | nothing: the island only notices *that* they are in use, it never records | none |
+
+Settings → **Permissions** has a button for each.
+
 ## Privacy
 
 No analytics, no accounts. Network requests: the version check against this repository's GitHub Releases and, only if you use Spotify, the current cover image from Spotify's CDN. Music and Spotify metadata arrives through system notifications; artwork, progress and playback control use AppleScript, for which macOS asks your permission once (Automation). Decline it and the island still shows title and artist. Clipboard history is off by default and never leaves memory.

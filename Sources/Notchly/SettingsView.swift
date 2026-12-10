@@ -36,6 +36,15 @@ struct SettingsView: View {
                     ForEach(NotchTab.enabled) { Text($0.title).tag($0.rawValue) }
                 }
             }
+            Section("Permissions") {
+                Button("Allow control of Music") { Task { _ = await Automation.allowed("com.apple.Music", ask: true) } }
+                Button("Allow control of Spotify") { Task { _ = await Automation.allowed("com.spotify.client", ask: true) } }
+                Button("Open Automation settings") { PrivacyPane.automation.open() }
+                Button("Allow Accessibility (play, next, previous for other apps)") { Accessibility.ask() }
+                Text("The play, previous and next buttons need these. If a button does nothing, the hero tile says which one is missing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Appearance") {
                 Picker("Motion", selection: $motion) {
                     ForEach(Motion.allCases) { Text($0.title).tag($0.rawValue) }
