@@ -157,6 +157,16 @@ final class Updater: ObservableObject {
             let newApp = work.appendingPathComponent("Notchly.app")
             guard FileManager.default.fileExists(atPath: newApp.path) else { throw URLError(.cannotDecodeContentData) }
 
+            // If this copy is signed with a stable identity, the update must carry the same one. Anyone able
+            // to upload a file to the release still cannot make a build that passes this without the private key.
+            if let mine = designatedRequirement(of: destination), mine.contains("certificate leaf") {
+                guard designatedRequirement(of: newApp) == mine else {
+                    try? FileManager.default.removeItem(at: work)
+                    phase = .failed("The update is not signed by the same identity as this app, so it was not installed.")
+                    return
+                }
+            }
+
             let script = """
             #!/bin/bash
             while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
@@ -176,6 +186,24 @@ final class Updater: ObservableObject {
         } catch {
             phase = .failed("The update failed. You can download it from GitHub instead.")
         }
+    }
+
+    /// The code-signing "designated requirement" of an app, for example
+    /// `designated => identifier "com.notchly.app" and certificate leaf = H"…"`.
+    private func designatedRequirement(of app: URL) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        process.arguments = ["-d", "-r-", app.path]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+            .split(separator: "\n")
+            .first { $0.hasPrefix("designated =>") }
+            .map { String($0) }
     }
 
     private func run(_ tool: String, _ arguments: [String]) throws {

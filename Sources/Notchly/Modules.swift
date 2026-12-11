@@ -23,7 +23,8 @@ extension Color {
 /// Timer → amber, charging → green, music → the artwork, otherwise the wallpaper behind the notch.
 @MainActor
 enum RimPalette {
-    static func colors(timer: TimerModel, charging: Bool, music: NowPlayingModel, wallpaper: [Color]) -> [Color] {
+    static func colors(timer: TimerModel, charging: Bool, low: Bool = false, music: NowPlayingModel, wallpaper: [Color]) -> [Color] {
+        if low { return [DS.alert, Color(red: 1.0, green: 0.55, blue: 0.45), DS.alert] }
         if timer.isActive || timer.phase == .finished {
             return [DS.amber, Color(red: 1.0, green: 0.80, blue: 0.25), DS.amber]
         }
@@ -35,7 +36,8 @@ enum RimPalette {
     }
 
     /// Changes when the palette's source changes (used to cross-fade).
-    static func key(timer: TimerModel, charging: Bool, music: NowPlayingModel) -> String {
+    static func key(timer: TimerModel, charging: Bool, low: Bool = false, music: NowPlayingModel) -> String {
+        if low { return "low" }
         if timer.isActive || timer.phase == .finished { return "timer" }
         if charging { return "charging" }
         if music.isPlaying, let t = music.track { return "music-\(t.title)" }
@@ -178,6 +180,14 @@ struct ShelfSurface: View {
         _shown = State(initialValue: startShown)
     }
 
+    /// Everything on the shelf, to the AirDrop picker.
+    private func airDrop() {
+        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: shelf.items) else { return }
+        state.requestClose()
+        NSApp.activate(ignoringOtherApps: true)
+        service.perform(withItems: shelf.items)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Spacer().frame(height: state.notch.height + 8)
@@ -185,8 +195,11 @@ struct ShelfSurface: View {
                 ZoneLabel("SHELF")
                 Spacer()
                 if !shelf.items.isEmpty {
-                    ChipButton(title: "Clear", active: false) {
-                        withAnimation(.spring(duration: 0.3, bounce: 0.2)) { shelf.clear() }
+                    HStack(spacing: 6) {
+                        ChipButton(title: "AirDrop", active: false) { airDrop() }
+                        ChipButton(title: "Clear", active: false) {
+                            withAnimation(.spring(duration: 0.3, bounce: 0.2)) { shelf.clear() }
+                        }
                     }
                 }
             }
@@ -209,6 +222,8 @@ struct ShelfSurface: View {
                         }
                         .padding(.horizontal, 20)
                     }
+                    .frame(width: 580, height: 118)
+                    .clipShape(VExpanded(extra: 20))               // cut at the tile's edges
                 }
             }
             .frame(width: 580, height: 118)

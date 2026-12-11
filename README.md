@@ -104,6 +104,10 @@ Notchly asks for nothing at install. Some buttons need a permission the first ti
 
 Settings → **Permissions** has a button for each.
 
+## Signing
+
+Releases are signed with a self-signed certificate that only this project's GitHub secrets hold (set up once with `Scripts/make-signing-cert.sh`). It is not an Apple Developer ID, so macOS does not vouch for the developer, but the signature is the same on every release: permissions you grant survive updates, and the updater installs an update only if it carries the same signature as the copy you run.
+
 ## Privacy
 
 No analytics, no accounts. Network requests: the version check against this repository's GitHub Releases and, only if you use Spotify, the current cover image from Spotify's CDN. Music and Spotify metadata arrives through system notifications; artwork, progress and playback control use AppleScript, for which macOS asks your permission once (Automation). Decline it and the island still shows title and artist. Clipboard history is off by default and never leaves memory.

@@ -21,6 +21,29 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           swiftc --version
 
+      - name: Import the signing certificate (optional)
+        env:
+          P12_BASE64: ${{ secrets.SIGNING_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          # Created once by Scripts/make-signing-cert.sh. Without it the app is signed ad hoc, as before.
+          if [ -z "${P12_BASE64}" ]; then echo "No signing certificate configured: ad hoc signature."; exit 0; fi
+          KC="${RUNNER_TEMP}/notchly.keychain-db"
+          echo "${P12_BASE64}" | base64 --decode > "${RUNNER_TEMP}/cert.p12"
+          security create-keychain -p ci "${KC}"
+          security set-keychain-settings -lut 21600 "${KC}"
+          security unlock-keychain -p ci "${KC}"
+          if ! security import "${RUNNER_TEMP}/cert.p12" -k "${KC}" -P "${P12_PASSWORD}" -T /usr/bin/codesign; then
+            echo "::warning::Could not import the signing certificate: ad hoc signature."; exit 0
+          fi
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "${KC}" > /dev/null || true
+          security list-keychains -d user -s "${KC}" $(security list-keychains -d user | tr -d '"')
+          # Trust it for code signing (a self-signed certificate is not trusted by default).
+          /usr/bin/openssl pkcs12 -in "${RUNNER_TEMP}/cert.p12" -clcerts -nokeys -passin "pass:${P12_PASSWORD}" -out "${RUNNER_TEMP}/cert.pem" 2>/dev/null || true
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "${RUNNER_TEMP}/cert.pem" || true
+          echo "SIGN_IDENTITY=Notchly Self-Signed" >> "${GITHUB_ENV}"
+          echo "SIGN_KEYCHAIN=${KC}" >> "${GITHUB_ENV}"
+
       - name: Version from tag
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 

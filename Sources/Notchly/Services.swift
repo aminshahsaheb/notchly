@@ -95,6 +95,9 @@ final class BatteryModel: ObservableObject {
     @Published private(set) var minutesToFull: Int?
     /// Called once when a charger is connected.
     var onPlugIn: (() -> Void)?
+    /// Called at 20% and again at 10% while running on battery.
+    var onLow: ((Int) -> Void)?
+    private var lowStage = 0
     private var readOnce = false
     private var timer: Timer?
 
@@ -146,6 +149,15 @@ final class BatteryModel: ObservableObject {
             if isPluggedIn != plugged {
                 isPluggedIn = plugged
                 if plugged && readOnce { onPlugIn?() }
+            }
+            // Low battery: once at 20% and once at 10%, only while unplugged; re-armed after charging past 25%.
+            if plugged || newPercent > 25 {
+                lowStage = 0
+            } else if readOnce {
+                if newPercent <= 10, lowStage < 2 { lowStage = 2; onLow?(newPercent) }
+                else if newPercent <= 20, lowStage < 1 { lowStage = 1; onLow?(newPercent) }
+            } else {
+                lowStage = newPercent <= 10 ? 2 : (newPercent <= 20 ? 1 : 0)       // no alert at launch
             }
             readOnce = true
             return

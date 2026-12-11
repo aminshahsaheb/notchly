@@ -63,6 +63,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# One stable signing identity (SIGN_IDENTITY, set by the release workflow from secrets) keeps macOS permissions
+# alive across updates. Without it the app is signed ad hoc, and every build looks like a new app to macOS.
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  if codesign --force --sign "${SIGN_IDENTITY}" ${SIGN_KEYCHAIN:+--keychain "${SIGN_KEYCHAIN}"} "$APP" 2>/dev/null; then
+    echo "Signed with ${SIGN_IDENTITY}"
+  else
+    echo "Could not sign with ${SIGN_IDENTITY}: using an ad hoc signature instead"
+    codesign --force --sign - "$APP"
+  fi
+else
+  codesign --force --sign - "$APP"
+fi
+codesign -d -r- "$APP" 2>&1 | grep "designated" || true
 echo "✓ Built $APP"
 if [ "$LAUNCH" = 1 ]; then open "$APP"; fi

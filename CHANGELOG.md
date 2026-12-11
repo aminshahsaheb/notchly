@@ -2,6 +2,15 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.7.0]
+
+- **One stable signing identity, so permissions survive updates.** Until now every build was signed ad hoc, so macOS treated each update as a different app and quietly dropped the Automation and Accessibility permissions you had granted (this is why the play and next buttons could stop working after an update). `Scripts/make-signing-cert.sh` creates a free self-signed certificate once and stores it as GitHub secrets; the release workflow signs with it (and falls back to the old ad hoc signature if it is not set up, so releases never break). You grant each permission once more after the first signed update, then never again
+- **The updater checks who signed the update.** Once this copy carries a stable identity, an update is installed only if it carries the same one; a file that someone merely uploaded to the release cannot pass without the private key
+- **Low battery moment:** at 20% and at 10%, while unplugged, a red battery and the percentage appear beside the notch and the edge light turns red for a few seconds (turn it off in Settings)
+- **The cover opens the app that is playing** (Music, Spotify, or the browser or player behind a system audio source)
+- **AirDrop button on the Shelf:** drop files on the notch, then send them all with one tap
+- The Shelf row is cut exactly at its tile, like the dock's
+
 ## [1.6.3]
 
 - **The play, previous and next buttons no longer fail silently.** They need a permission (Automation for Music and Spotify, Accessibility for other apps' media keys) and, when macOS had refused it, they simply did nothing. Notchly now asks properly the first time, and when a permission is missing the hero tile says which one and opens the right System Settings page when tapped. New **Permissions** section in Settings with a button for each

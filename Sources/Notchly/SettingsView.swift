@@ -17,6 +17,7 @@ struct SettingsView: View {
     @AppStorage("musicWings") private var musicWings = Defaults.musicWings
     @AppStorage("smartRim") private var smartRim = Defaults.smartRim
     @AppStorage("privacyDots") private var privacyDots = Defaults.privacyDots
+    @AppStorage("lowBattery") private var lowBattery = true
     @AppStorage("modules") private var modules = Defaults.modules
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -32,6 +33,7 @@ struct SettingsView: View {
                 Toggle("Show what is playing beside the notch (Music, Spotify, or any app that makes sound)", isOn: $musicWings)
                 Button("Show apps I hid from the notch again") { AudioWatcher.forgetIgnored() }
                 Toggle("Show camera and microphone use beside the notch", isOn: $privacyDots)
+                Toggle("Warn at 20% and 10% battery", isOn: $lowBattery)
                 Picker("Opens on", selection: $tab) {
                     ForEach(NotchTab.enabled) { Text($0.title).tag($0.rawValue) }
                 }

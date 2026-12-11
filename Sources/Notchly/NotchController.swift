@@ -62,6 +62,7 @@ final class NotchState: ObservableObject {
     @Published var heroMode: HeroMode = .clock
     /// A charger was just connected: show the compact "wings" for a few seconds.
     @Published var chargingFlash = false
+    @Published var lowBatteryFlash = false
     /// The pager's position lives in its own object: a swipe updates it up to 120 times a second, and that
     /// must re-render only the pages, never the whole island.
     let pager = PagerModel()
@@ -204,6 +205,7 @@ final class NotchController {
         AppCatalog.shared.warm()                      // icons are looked up once, before the first open
         TimerModel.shared.onFinish = { [weak self] in self?.timerFinished() }
         BatteryModel.shared.onPlugIn = { [weak self] in self?.flashCharging() }
+        BatteryModel.shared.onLow = { [weak self] _ in self?.flashLowBattery() }
         NowPlayingModel.shared.start()
         AudioWatcher.shared.start()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -256,7 +258,7 @@ final class NotchController {
     private var compactActive: Bool {
         let t = TimerModel.shared
         let musicWings = (UserDefaults.standard.object(forKey: "musicWings") as? Bool) ?? Defaults.musicWings
-        return t.isActive || t.phase == .finished || state.chargingFlash || (musicWings && NowPlayingModel.shared.isPlaying)
+        return t.isActive || t.phase == .finished || state.chargingFlash || state.lowBatteryFlash || (musicWings && NowPlayingModel.shared.isPlaying)
     }
 
     /// Open state = the head (beside the camera) plus the body below it, not the empty menu-bar corners.
@@ -382,6 +384,18 @@ final class NotchController {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3.5))
             self?.state.chargingFlash = false
+        }
+    }
+
+    private func flashLowBattery() {
+        let on = (UserDefaults.standard.object(forKey: "lowBattery") as? Bool) ?? true
+        guard on, !state.isOpen else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        state.lowBatteryFlash = true
+        state.pulseAt = Date()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            self?.state.lowBatteryFlash = false
         }
     }
 

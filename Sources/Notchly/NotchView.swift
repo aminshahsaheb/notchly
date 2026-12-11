@@ -45,6 +45,7 @@ enum DS {
     /// Activity accents, like iOS: timers are amber, charging is green.
     static let amber = Color(red: 1.00, green: 0.62, blue: 0.04)
     static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
+    static let alert = Color(red: 1.00, green: 0.27, blue: 0.23)
 
     enum Springs {
         /// Pressing the island's surface.
@@ -601,9 +602,9 @@ struct NotchRoot: View {
             : LinearGradient(colors: [Color.white.opacity(0.12), Color.clear], startPoint: .top, endPoint: .bottom)
         // The edge light is smart: music → artwork colour, timer → amber, charging → green, else the wallpaper.
         let palette: [Color] = smartRim
-            ? RimPalette.colors(timer: timer, charging: state.chargingFlash, music: music, wallpaper: wallpaper.colors)
+            ? RimPalette.colors(timer: timer, charging: state.chargingFlash, low: state.lowBatteryFlash, music: music, wallpaper: wallpaper.colors)
             : [Color.white, Color.white, Color.white]
-        let rimKey = smartRim ? RimPalette.key(timer: timer, charging: state.chargingFlash, music: music) : "neutral"
+        let rimKey = smartRim ? RimPalette.key(timer: timer, charging: state.chargingFlash, low: state.lowBatteryFlash, music: music) : "neutral"
 
         ZStack(alignment: .top) {
             ZStack(alignment: .top) {
