@@ -915,21 +915,153 @@ struct MediaButton: View {
 }
 
 /// Icons stand on a glowing floor line and are reflected below it. "Edit" makes them wiggle with a
-/// remove badge (reordering lives in Settings). Scrolls when there are more than fit.
+/// remove badge, and drag to reorder. Scrolls when there are more than fit.
+/// Dragging an app to a new place in the dock (in Edit mode). The dragged icon follows the cursor, the others
+/// slide out of its way as it passes them, the row scrolls by itself when the icon nears an edge, and the
+/// order is saved when it is dropped.
+@MainActor
+final class ReorderModel: ObservableObject {
+    static let pitch: CGFloat = 84
+    @Published var id: String?
+    @Published var from = 0
+    @Published var to = 0
+    @Published var x: CGFloat = 0
+    private var startOffset: CGFloat = 0
+    private var translation: CGFloat = 0
+    private var cursorX: CGFloat = 290
+    private var count = 0
+    private var engine: ScrollEngine?
+    private var loop: Task<Void, Never>?
+
+    func begin(id: String, from: Int, engine: ScrollEngine?) {
+        self.id = id
+        self.from = from
+        self.to = from
+        self.engine = engine
+        x = 0
+        translation = 0
+        startOffset = engine?.offset ?? 0
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                self?.autoScroll()
+            }
+        }
+    }
+
+    func update(translation: CGFloat, cursorX: CGFloat, count: Int) {
+        self.translation = translation
+        self.cursorX = cursorX
+        self.count = count
+        recompute()
+    }
+
+    private func recompute() {
+        // The icon stays under the cursor while the row scrolls beneath it.
+        x = translation + ((engine?.offset ?? 0) - startOffset)
+        let target = Int((CGFloat(from) + x / Self.pitch).rounded())
+        let clamped = min(max(0, target), max(0, count - 1))
+        if clamped != to {
+            to = clamped
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+    }
+
+    private func autoScroll() {
+        guard id != nil, let engine else { return }
+        let edge: CGFloat = 60, width: CGFloat = 580
+        var speed: CGFloat = 0
+        if cursorX < edge { speed = -(edge - cursorX) / edge * 10 }
+        else if cursorX > width - edge { speed = (cursorX - (width - edge)) / edge * 10 }
+        guard speed != 0 else { return }
+        let before = engine.offset
+        engine.nudge(speed)
+        if engine.offset != before { recompute() }
+    }
+
+    /// The finger lifted: stop scrolling; the icon glides into its slot (animated by the caller).
+    func release() {
+        loop?.cancel()
+        loop = nil
+        x = CGFloat(to - from) * Self.pitch
+    }
+
+    func finish() {
+        loop?.cancel()
+        loop = nil
+        id = nil
+        x = 0
+        from = 0
+        to = 0
+    }
+}
+
+struct ReorderModifier: ViewModifier {
+    @ObservedObject var model: ReorderModel
+    @Environment(\.scrollEngine) private var engine
+    let index: Int
+    let id: String
+    let count: Int
+    let enabled: Bool
+    let onMove: (Int, Int) -> Void
+
+    /// How far this icon slides aside to make room for the one being dragged.
+    private func shift() -> CGFloat {
+        guard model.id != nil, model.id != id else { return 0 }
+        if model.from < model.to, index > model.from, index <= model.to { return -ReorderModel.pitch }
+        if model.from > model.to, index >= model.to, index < model.from { return ReorderModel.pitch }
+        return 0
+    }
+
+    func body(content: Content) -> some View {
+        let dragging = model.id == id
+        content
+            .offset(x: dragging ? model.x : shift())
+            .scaleEffect(dragging ? 1.12 : 1)
+            .shadow(color: .black.opacity(dragging ? 0.5 : 0), radius: 8, y: 4)
+            .zIndex(dragging ? 10 : 0)
+            .animation(.spring(duration: 0.28, bounce: 0.12), value: shift())
+            .simultaneousGesture(gesture, including: enabled ? .all : .none)
+    }
+
+    private var gesture: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named("dockViewport"))
+            .onChanged { value in
+                if model.id == nil {
+                    model.begin(id: id, from: index, engine: engine)
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                }
+                guard model.id == id else { return }
+                model.update(translation: value.translation.width, cursorX: value.location.x, count: count)
+            }
+            .onEnded { _ in
+                guard model.id == id else { return }
+                let from = model.from, to = model.to
+                withAnimation(.spring(duration: 0.22, bounce: 0.1)) { model.release() }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(240))
+                    onMove(from, to)
+                }
+            }
+    }
+}
+
 struct DockTier: View {
     @EnvironmentObject var state: NotchState
     let shown: Bool
     @AppStorage("apps") private var raw = Defaults.apps
     @State private var editing = false
+    @StateObject private var reorder = ReorderModel()
     private var ids: [String] { raw.split(separator: ",").map(String.init) }
 
     var body: some View {
         VStack(spacing: 0) {
-            HScroller(centered: true, pitch: 84, showsThumb: true) {
+            HScroller(centered: true, pitch: 84, showsThumb: true, dragScrolls: !editing) {
                 HStack(spacing: 36) {
                     ForEach(Array(ids.enumerated()), id: \.element) { i, id in
                         AppButton(id: id, editing: editing) { remove(id) }
                             .modifier(Fisheye(index: i))
+                            .modifier(ReorderModifier(model: reorder, index: i, id: id, count: ids.count, enabled: editing, onMove: move))
                             .pop(shown, index: dist(i), base: 0.14)
                             .transition(.scale.combined(with: .opacity))
                     }
@@ -940,12 +1072,13 @@ struct DockTier: View {
                 .padding(.horizontal, 20)
             }
             .frame(width: 580, height: 62)
+            .coordinateSpace(name: "dockViewport")
             .clipShape(VExpanded(extra: 40))                       // cut at the tile's edges, icons may still rise above
             .overlay(alignment: .top) { FloorLine().offset(y: 47) }
             .parallax(2)
 
             HStack {
-                ZoneLabel("APPS")
+                ZoneLabel(editing ? "DRAG TO REORDER" : "APPS")
                 Spacer()
                 ChipButton(title: editing ? "Done" : "Edit", active: editing) {
                     withAnimation(.spring(duration: 0.3, bounce: 0.3)) { editing.toggle() }
@@ -961,6 +1094,21 @@ struct DockTier: View {
     /// Distance from the middle: icons pop outward from the centre.
     private func dist(_ i: Int) -> Int {
         min(5, Int(abs(Double(i) - Double(ids.count) / 2).rounded()))
+    }
+
+    /// Saves the new order. The icons already sit in their new places, so the reset must not animate.
+    private func move(_ from: Int, _ to: Int) {
+        var list = ids
+        if from != to, list.indices.contains(from), list.indices.contains(to) {
+            let item = list.remove(at: from)
+            list.insert(item, at: to)
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            raw = list.joined(separator: ",")
+            reorder.finish()
+        }
     }
 
     private func remove(_ id: String) {

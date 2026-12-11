@@ -2,6 +2,10 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.7.1]
+
+- **Drag apps to reorder them in the dock.** Tap Edit, then drag an icon: it follows your cursor, the others slide out of its way, the row scrolls by itself when you reach an edge, and the order is saved when you let go. (Before, dragging only scrolled the row, which then snapped everything back.) In Edit mode the row no longer scrolls under a drag, two-finger scrolling still works
+
 ## [1.7.0]
 
 - **One stable signing identity, so permissions survive updates.** Until now every build was signed ad hoc, so macOS treated each update as a different app and quietly dropped the Automation and Accessibility permissions you had granted (this is why the play and next buttons could stop working after an update). `Scripts/make-signing-cert.sh` creates a free self-signed certificate once and stores it as GitHub secrets; the release workflow signs with it (and falls back to the old ad hoc signature if it is not set up, so releases never break). You grant each permission once more after the first signed update, then never again

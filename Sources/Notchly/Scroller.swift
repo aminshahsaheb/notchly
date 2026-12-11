@@ -121,6 +121,11 @@ final class ScrollEngine: ObservableObject {
     private var velocity: CGFloat = 0            // the fingers' speed in points per second (right is positive)
     private var lastEventTime: TimeInterval = 0
 
+    /// Scrolls by hand, no animation and never past the ends (used while an app is dragged toward an edge).
+    func nudge(_ dx: CGFloat) {
+        offset = min(max(0, offset + dx), maxOffset)
+    }
+
     private func push(_ dx: CGFloat) {
         var step = -dx
         let next = offset + step
