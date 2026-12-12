@@ -935,12 +935,18 @@ final class ReorderModel: ObservableObject {
     private var count = 0
     private var engine: ScrollEngine?
     private var loop: Task<Void, Never>?
+    private var commit: ((Int, Int) -> Void)?
+    private var ending = false
+    private var buttonUpTicks = 0
 
-    func begin(id: String, from: Int, engine: ScrollEngine?) {
+    func begin(id: String, from: Int, engine: ScrollEngine?, commit: @escaping (Int, Int) -> Void) {
         self.id = id
         self.from = from
         self.to = from
         self.engine = engine
+        self.commit = commit
+        ending = false
+        buttonUpTicks = 0
         Self.active = true
         x = 0
         translation = 0
@@ -972,7 +978,12 @@ final class ReorderModel: ObservableObject {
     }
 
     private func autoScroll() {
-        guard id != nil, let engine else { return }
+        guard id != nil else { return }
+        // Safety net: if the mouse button is up but nobody told us (a gesture can be cancelled without an end
+        // event), drop the icon where it is. Without this the row could stay locked.
+        if NSEvent.pressedMouseButtons & 1 == 0 { buttonUpTicks += 1 } else { buttonUpTicks = 0 }
+        if buttonUpTicks >= 4 { endDrag(); return }
+        guard let engine else { return }
         let edge: CGFloat = 60, width: CGFloat = 580
         var speed: CGFloat = 0
         if cursorX < edge { speed = -(edge - cursorX) / edge * 10 }
@@ -983,7 +994,20 @@ final class ReorderModel: ObservableObject {
         if engine.offset != before { recompute() }
     }
 
-    /// The finger lifted: stop scrolling; the icon glides into its slot (animated by the caller).
+    /// The mouse button is up: the icon glides into its slot, then the new order is saved. Safe to call twice.
+    func endDrag() {
+        guard id != nil, !ending else { return }
+        ending = true
+        let from = self.from, to = self.to
+        let save = commit
+        withAnimation(.spring(duration: 0.22, bounce: 0.1)) { release() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(240))
+            save?(from, to)
+        }
+    }
+
+    /// The icon glides into its slot (animated by the caller).
     func release() {
         loop?.cancel()
         loop = nil
@@ -995,6 +1019,9 @@ final class ReorderModel: ObservableObject {
         loop?.cancel()
         loop = nil
         Self.active = false
+        ending = false
+        commit = nil
+        buttonUpTicks = 0
         id = nil
         x = 0
         from = 0
@@ -1009,6 +1036,7 @@ struct ReorderModifier: ViewModifier {
     let id: String
     let count: Int
     let enabled: Bool            // Edit mode: a plain drag picks the icon up
+    var holdEnabled = true       // press and hold picks it up in any mode (can be switched off in Settings)
     let onMove: (Int, Int) -> Void
 
     /// How far this icon slides aside to make room for the one being dragged.
@@ -1028,23 +1056,18 @@ struct ReorderModifier: ViewModifier {
             .zIndex(dragging ? 10 : 0)
             .animation(.spring(duration: 0.28, bounce: 0.12), value: shift())
             .simultaneousGesture(dragGesture, including: enabled ? .all : .none)
-            .simultaneousGesture(holdGesture, including: enabled ? .none : .all)
+            .simultaneousGesture(holdGesture, including: (enabled || !holdEnabled) ? .none : .all)
     }
 
     private func lift() {
         guard model.id == nil else { return }
-        model.begin(id: id, from: index, engine: engine)
+        model.begin(id: id, from: index, engine: engine, commit: onMove)
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
     }
 
     private func drop() {
         guard model.id == id else { return }
-        let from = model.from, to = model.to
-        withAnimation(.spring(duration: 0.22, bounce: 0.1)) { model.release() }
-        Task {
-            try? await Task.sleep(for: .milliseconds(240))
-            onMove(from, to)
-        }
+        model.endDrag()
     }
 
     /// Edit mode: drag an icon.
@@ -1083,6 +1106,7 @@ struct DockTier: View {
     @AppStorage("apps") private var raw = Defaults.apps
     @State private var editing = false
     @StateObject private var reorder = ReorderModel()
+    @AppStorage("reorderByHold") private var reorderByHold = true
     private var ids: [String] { raw.split(separator: ",").map(String.init) }
 
     var body: some View {
@@ -1092,7 +1116,7 @@ struct DockTier: View {
                     ForEach(Array(ids.enumerated()), id: \.element) { i, id in
                         AppButton(id: id, editing: editing) { remove(id) }
                             .modifier(Fisheye(index: i))
-                            .modifier(ReorderModifier(model: reorder, index: i, id: id, count: ids.count, enabled: editing, onMove: move))
+                            .modifier(ReorderModifier(model: reorder, index: i, id: id, count: ids.count, enabled: editing, holdEnabled: reorderByHold, onMove: move))
                             .pop(shown, index: dist(i), base: 0.14)
                             .transition(.scale.combined(with: .opacity))
                     }
@@ -1104,6 +1128,7 @@ struct DockTier: View {
             }
             .frame(width: 580, height: 62)
             .coordinateSpace(name: "dockViewport")
+            .onDisappear { reorder.finish() }
             .clipShape(VExpanded(extra: 40))                       // cut at the tile's edges, icons may still rise above
             .overlay(alignment: .top) { FloorLine().offset(y: 47) }
             .parallax(2)

@@ -45,6 +45,7 @@ The Terminal command above avoids this prompt entirely.
 | Move the cursor toward the notch | The notch's outline lights up |
 | Touch the notch | The island grows out of it |
 | Move away | It folds back into the notch |
+| Control + Option + Space | Opens or closes the island from the keyboard (it stays open until you press it again) |
 | Swipe two fingers sideways | The pages slide with your fingers (rubber band at the ends, snap to the nearest page, a flick moves one page) |
 | Swipe, scroll or drag the app row | Scrolls with snapping and a soft bounce |
 | Click **Edit** | Icons wiggle — tap **−** to remove, **+** to add |

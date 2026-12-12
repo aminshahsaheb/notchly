@@ -264,7 +264,7 @@ final class SystemMonitor: ObservableObject {
             guard timer == nil else { return }
             sample()
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sample() }
+                MainActor.assumeIsolated { if !PowerState.asleep { self?.sample() } }
             }
         } else {
             timer?.invalidate()

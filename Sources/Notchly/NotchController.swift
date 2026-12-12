@@ -208,13 +208,18 @@ final class NotchController {
         BatteryModel.shared.onLow = { [weak self] _ in self?.flashLowBattery() }
         NowPlayingModel.shared.start()
         AudioWatcher.shared.start()
+        _ = PowerState.shared
+        applyHotkey()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.set(false); self?.layout() }
         }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.layout() }
+            MainActor.assumeIsolated {
+                self?.layout()
+                self?.applyHotkey()
+            }
         }
 
         // First launch: a short "hello" so he knows it's alive and where it lives.
@@ -384,6 +389,33 @@ final class NotchController {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3.5))
             self?.state.chargingFlash = false
+        }
+    }
+
+    private var hotkeyOn = false
+
+    /// Registers or removes Control + Option + Space according to the setting (idempotent, called often).
+    private func applyHotkey() {
+        let want = (UserDefaults.standard.object(forKey: "hotkey") as? Bool) ?? true
+        guard want != hotkeyOn else { return }
+        hotkeyOn = want
+        if want {
+            GlobalHotkey.shared.onPress = { [weak self] in self?.toggleFromKeyboard() }
+            GlobalHotkey.shared.registerDefault()
+        } else {
+            GlobalHotkey.shared.unregister()
+        }
+    }
+
+    /// Opened with the keyboard it stays open (pinned) until the same shortcut, a click on the pin or Escape
+    /// closes it; moving the mouse away must not close something the keyboard opened.
+    private func toggleFromKeyboard() {
+        if state.isOpen {
+            state.pinned = false
+            set(false)
+        } else {
+            set(true)
+            state.pinned = true
         }
     }
 

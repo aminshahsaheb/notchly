@@ -18,6 +18,8 @@ struct SettingsView: View {
     @AppStorage("smartRim") private var smartRim = Defaults.smartRim
     @AppStorage("privacyDots") private var privacyDots = Defaults.privacyDots
     @AppStorage("lowBattery") private var lowBattery = true
+    @AppStorage("reorderByHold") private var reorderByHold = true
+    @AppStorage("hotkey") private var hotkey = true
     @AppStorage("modules") private var modules = Defaults.modules
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -34,6 +36,8 @@ struct SettingsView: View {
                 Button("Show apps I hid from the notch again") { AudioWatcher.forgetIgnored() }
                 Toggle("Show camera and microphone use beside the notch", isOn: $privacyDots)
                 Toggle("Warn at 20% and 10% battery", isOn: $lowBattery)
+                Toggle("Press and hold an app in the dock to reorder it", isOn: $reorderByHold)
+                Toggle("Open and close the island with \u{2303}\u{2325}Space", isOn: $hotkey)
                 Picker("Opens on", selection: $tab) {
                     ForEach(NotchTab.enabled) { Text($0.title).tag($0.rawValue) }
                 }

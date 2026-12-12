@@ -15,7 +15,7 @@ final class ClipboardStore: ObservableObject {
     func start() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.poll() }
+            MainActor.assumeIsolated { if !PowerState.asleep { self?.poll() } }
         }
     }
 
@@ -265,7 +265,7 @@ final class PrivacyModel: ObservableObject {
     private init() {
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated { if !PowerState.asleep { self?.refresh() } }
         }
     }
 
@@ -367,5 +367,31 @@ final class AppCatalog {
             .draw(in: NSRect(origin: .zero, size: size), angle: 270)
         ctx.restoreGraphicsState()
         return out
+    }
+}
+
+
+/// Whether the display is asleep. Every polling timer checks this and does nothing while it is true, so an
+/// idle Mac with its screen off costs Notchly next to nothing.
+@MainActor
+final class PowerState {
+    static let shared = PowerState()
+    private(set) var displayAsleep = false
+
+    /// Readable from any polling closure.
+    static var asleep: Bool { shared.displayAsleep }
+
+    private init() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.displayAsleep = true }
+            }
+        }
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.displayAsleep = false }
+            }
+        }
     }
 }

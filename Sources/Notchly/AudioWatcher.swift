@@ -29,6 +29,7 @@ final class AudioWatcher {
     }
 
     private func tick() {
+        guard !PowerState.asleep else { return }
         let enabled = (UserDefaults.standard.object(forKey: "musicWings") as? Bool) ?? Defaults.musicWings
         let model = NowPlayingModel.shared
         guard enabled else {

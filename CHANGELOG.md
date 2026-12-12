@@ -2,6 +2,14 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.7.3]
+
+- **Fix: the dock could get stuck.** A press-and-hold that ended without the gesture being told (for example a press that was held and released without moving) left an icon "lifted" forever: the row stopped scrolling by drag and the icons stopped opening apps. A safety net now drops the icon the moment the mouse button is up, and the state is cleared whenever the dock disappears. New setting to switch the hold gesture off
+- **Open and close the island with Control + Option + Space** (no permission needed; a setting turns it off). Opened this way it stays open until you press the shortcut again
+- **Nothing polls while the display sleeps** (clipboard, battery, audio detection, system monitor)
+- `Scripts/perf.sh` measures the idle cost (CPU, memory, wakeups)
+- `Docs/ROADMAP.md` now includes the decisions after the technical review
+
 ## [1.7.2]
 
 - **Reordering the dock works without Edit mode:** press and hold an icon for a third of a second (it lifts and you feel a tap), then drag it, exactly like on the iPhone. Moving before the hold is over still scrolls the row. In Edit mode a plain drag works as before. The click that ends a drag or a hold no longer opens the app, and the row does not scroll under a lifted icon
