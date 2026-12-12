@@ -2,6 +2,11 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.7.2]
+
+- **Reordering the dock works without Edit mode:** press and hold an icon for a third of a second (it lifts and you feel a tap), then drag it, exactly like on the iPhone. Moving before the hold is over still scrolls the row. In Edit mode a plain drag works as before. The click that ends a drag or a hold no longer opens the app, and the row does not scroll under a lifted icon
+- `Docs/ROADMAP.md`: the engineering plan for the next releases
+
 ## [1.7.1]
 
 - **Drag apps to reorder them in the dock.** Tap Edit, then drag an icon: it follows your cursor, the others slide out of its way, the row scrolls by itself when you reach an edge, and the order is saved when you let go. (Before, dragging only scrolled the row, which then snapped everything back.) In Edit mode the row no longer scrolls under a drag, two-finger scrolling still works

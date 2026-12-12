@@ -922,6 +922,9 @@ struct MediaButton: View {
 @MainActor
 final class ReorderModel: ObservableObject {
     static let pitch: CGFloat = 84
+    /// True from the moment an icon is picked up until it has been dropped; and when it was last dropped.
+    static var active = false
+    static var lastDrop = Date.distantPast
     @Published var id: String?
     @Published var from = 0
     @Published var to = 0
@@ -938,6 +941,7 @@ final class ReorderModel: ObservableObject {
         self.from = from
         self.to = from
         self.engine = engine
+        Self.active = true
         x = 0
         translation = 0
         startOffset = engine?.offset ?? 0
@@ -983,12 +987,14 @@ final class ReorderModel: ObservableObject {
     func release() {
         loop?.cancel()
         loop = nil
+        Self.lastDrop = Date()
         x = CGFloat(to - from) * Self.pitch
     }
 
     func finish() {
         loop?.cancel()
         loop = nil
+        Self.active = false
         id = nil
         x = 0
         from = 0
@@ -1002,7 +1008,7 @@ struct ReorderModifier: ViewModifier {
     let index: Int
     let id: String
     let count: Int
-    let enabled: Bool
+    let enabled: Bool            // Edit mode: a plain drag picks the icon up
     let onMove: (Int, Int) -> Void
 
     /// How far this icon slides aside to make room for the one being dragged.
@@ -1021,28 +1027,53 @@ struct ReorderModifier: ViewModifier {
             .shadow(color: .black.opacity(dragging ? 0.5 : 0), radius: 8, y: 4)
             .zIndex(dragging ? 10 : 0)
             .animation(.spring(duration: 0.28, bounce: 0.12), value: shift())
-            .simultaneousGesture(gesture, including: enabled ? .all : .none)
+            .simultaneousGesture(dragGesture, including: enabled ? .all : .none)
+            .simultaneousGesture(holdGesture, including: enabled ? .none : .all)
     }
 
-    private var gesture: some Gesture {
+    private func lift() {
+        guard model.id == nil else { return }
+        model.begin(id: id, from: index, engine: engine)
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+    }
+
+    private func drop() {
+        guard model.id == id else { return }
+        let from = model.from, to = model.to
+        withAnimation(.spring(duration: 0.22, bounce: 0.1)) { model.release() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(240))
+            onMove(from, to)
+        }
+    }
+
+    /// Edit mode: drag an icon.
+    private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("dockViewport"))
             .onChanged { value in
-                if model.id == nil {
-                    model.begin(id: id, from: index, engine: engine)
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                }
+                lift()
                 guard model.id == id else { return }
                 model.update(translation: value.translation.width, cursorX: value.location.x, count: count)
             }
-            .onEnded { _ in
-                guard model.id == id else { return }
-                let from = model.from, to = model.to
-                withAnimation(.spring(duration: 0.22, bounce: 0.1)) { model.release() }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(240))
-                    onMove(from, to)
+            .onEnded { _ in drop() }
+    }
+
+    /// Any time: press and hold an icon, then drag it. (Moving before the hold is over scrolls the row instead.)
+    private var holdGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.35, maximumDistance: 6)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("dockViewport")))
+            .onChanged { value in
+                switch value {
+                case .first(let finished):
+                    if finished { lift() }
+                case .second(_, let drag):
+                    lift()
+                    if let drag, model.id == id {
+                        model.update(translation: drag.translation.width, cursorX: drag.location.x, count: count)
+                    }
                 }
             }
+            .onEnded { _ in drop() }
     }
 }
 
@@ -1056,7 +1087,7 @@ struct DockTier: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HScroller(centered: true, pitch: 84, showsThumb: true, dragScrolls: !editing) {
+            HScroller(centered: true, pitch: 84, showsThumb: true, dragScrolls: !editing && reorder.id == nil) {
                 HStack(spacing: 36) {
                     ForEach(Array(ids.enumerated()), id: \.element) { i, id in
                         AppButton(id: id, editing: editing) { remove(id) }
@@ -1078,7 +1109,7 @@ struct DockTier: View {
             .parallax(2)
 
             HStack {
-                ZoneLabel(editing ? "DRAG TO REORDER" : "APPS")
+                ZoneLabel(editing ? "DRAG TO REORDER" : "APPS · HOLD TO REORDER")
                 Spacer()
                 ChipButton(title: editing ? "Done" : "Edit", active: editing) {
                     withAnimation(.spring(duration: 0.3, bounce: 0.3)) { editing.toggle() }
@@ -1164,7 +1195,8 @@ struct AppButton: View {
     var body: some View {
         if let app = AppCatalog.shared.entry(for: id) {
             Button {
-                if editing || scrollEngine?.dragMoved == true { return }
+                if editing || scrollEngine?.dragMoved == true || ReorderModel.active
+                    || Date().timeIntervalSince(ReorderModel.lastDrop) < 0.4 { return }
                 NSWorkspace.shared.openApplication(at: app.url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
                 withAnimation(.interpolatingSpring(stiffness: 260, damping: 7)) { bounce = true }
                 Task {
