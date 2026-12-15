@@ -264,14 +264,19 @@ struct HScroller<Content: View>: View {
     let pitch: CGFloat
     let showsThumb: Bool
     let dragScrolls: Bool
+    let width: CGFloat?
     let content: Content
 
+    /// `width` is the width of the visible window onto the row. Pass it whenever it is known: without it the
+    /// viewport takes the row's own width (a flexible frame grows to fit fixed-size content), and then there is
+    /// nothing to scroll.
     init(centered: Bool = false, pitch: CGFloat = 0, showsThumb: Bool = false, dragScrolls: Bool = true,
-         @ViewBuilder content: () -> Content) {
+         width: CGFloat? = nil, @ViewBuilder content: () -> Content) {
         self.centered = centered
         self.pitch = pitch
         self.showsThumb = showsThumb
         self.dragScrolls = dragScrolls
+        self.width = width
         self.content = content()
     }
 
@@ -288,7 +293,7 @@ struct HScroller<Content: View>: View {
                     .onChange(of: g.size.width) { _, w in engine.contentW = w }
             })
             .offset(x: engine.pad - engine.offset)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(ViewportFrame(width: width))
             .background(GeometryReader { g in
                 Color.clear
                     .onAppear { engine.viewW = g.size.width }
@@ -379,5 +384,20 @@ struct Fisheye: ViewModifier {
             .scaleEffect(on ? 1.03 - 0.14 * CGFloat(pow(n, 1.5)) : 1)
             .opacity(on ? 1 - 0.40 * pow(n, 2.2) : 1)
             .offset(y: on ? 5 * norm * norm : 0)
+    }
+}
+
+
+/// The visible window onto a scrolling row: exactly `width` wide when it is known, otherwise as wide as the
+/// parent offers.
+struct ViewportFrame: ViewModifier {
+    let width: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let width {
+            content.frame(width: width, alignment: .leading)
+        } else {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

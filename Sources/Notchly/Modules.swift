@@ -216,7 +216,7 @@ struct ShelfSurface: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    HScroller(centered: true, pitch: 92, dragScrolls: false) {
+                    HScroller(centered: true, pitch: 92, dragScrolls: false, width: 580) {
                         HStack(spacing: 12) {
                             ForEach(shelf.items, id: \.self) { ShelfCell(url: $0) }
                         }

@@ -1111,7 +1111,7 @@ struct DockTier: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HScroller(centered: true, pitch: 84, showsThumb: true, dragScrolls: !editing && reorder.id == nil) {
+            HScroller(centered: true, pitch: 84, showsThumb: true, dragScrolls: !editing && reorder.id == nil, width: 580) {
                 HStack(spacing: 36) {
                     ForEach(Array(ids.enumerated()), id: \.element) { i, id in
                         AppButton(id: id, editing: editing) { remove(id) }
@@ -1340,7 +1340,7 @@ struct ClipboardSurface: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
-                    HScroller(centered: true, pitch: 160) {
+                    HScroller(centered: true, pitch: 160, width: 580) {
                         HStack(spacing: 12) {
                             ForEach(Array(store.items.enumerated()), id: \.element) { i, s in
                                 clip(s).pop(shown, index: i)

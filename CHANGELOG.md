@@ -2,6 +2,10 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.7.4]
+
+- **The dock now really scrolls.** Root cause, found by following the symptoms (no chevrons, no fade at the edges, icons spilling out of the tile, two-finger swipes turning the page instead of scrolling the row, a mouse drag springing back): the row's visible window was as wide as the row itself, so macOS saw nothing to scroll. The window now has its real width (580), also for the Shelf and Clipboard rows. This is also why the edge fade, the arrows and the "fisheye" scaling never appeared before; they come alive now
+
 ## [1.7.3]
 
 - **Fix: the dock could get stuck.** A press-and-hold that ended without the gesture being told (for example a press that was held and released without moving) left an icon "lifted" forever: the row stopped scrolling by drag and the icons stopped opening apps. A safety net now drops the icon the moment the mouse button is up, and the state is cleared whenever the dock disappears. New setting to switch the hold gesture off
