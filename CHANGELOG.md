@@ -2,6 +2,14 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.8.0]
+
+- **Expanded player.** Click the title in the now-playing tile (Music or Spotify) and the home page becomes the iPhone's expanded state: a large cover, a seek bar you can drag to jump anywhere in the song, the controls, and the player's volume. The chevron, or leaving the island, folds it back
+- **Clipboard privacy centre** (Settings): pause capturing; forget items after 15 minutes, 1 hour or 1 day; a list of apps whose copies are never kept (password managers are in it by default, add any running app); clear the history now. The history is still memory-only
+- **Which page is playing in a browser.** When Chrome, Safari, Brave, Edge, Arc, Vivaldi or Chromium makes the sound, the tile shows the page's title and the site ("YouTube", "SoundCloud", "Radio Javan"...) instead of just the browser's name. A best guess (the active tab if it is a known media site, else the first such tab), and it needs the Automation permission for that browser, which the "Show the page" button asks for (never behind your back)
+- **A livelier wave** (five bars that mix several rhythms, differ from song to song and settle flat when playback pauses) and **a more touchable feel**: the play and pause symbol morphs, buttons tap back on the trackpad, and the sliders have a thin thumb that swells into a glass lens while you hold it, with a tap at both ends
+- **Less idle work:** the audio detection looks once a second (twice a second while something plays) instead of always twice, the polling timers have a tolerance so macOS can batch their wake-ups, and the wing waveform runs at 15 fps instead of 20
+
 ## [1.7.4]
 
 - **The dock now really scrolls.** Root cause, found by following the symptoms (no chevrons, no fade at the edges, icons spilling out of the tile, two-finger swipes turning the page instead of scrolling the row, a mouse drag springing back): the row's visible window was as wide as the row itself, so macOS saw nothing to scroll. The window now has its real width (580), also for the Shelf and Clipboard rows. This is also why the edge fade, the arrows and the "fisheye" scaling never appeared before; they come alive now

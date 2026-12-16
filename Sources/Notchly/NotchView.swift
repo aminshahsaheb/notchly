@@ -860,6 +860,7 @@ struct HomeSurface: View {
     let width: CGFloat
     let height: CGFloat
     @State private var shown: Bool
+    @ObservedObject private var music = NowPlayingModel.shared
 
     init(width: CGFloat, height: CGFloat, startShown: Bool = false) {
         self.width = width
@@ -867,9 +868,27 @@ struct HomeSurface: View {
         _shown = State(initialValue: startShown)
     }
 
+    private var showsPlayer: Bool { music.expanded && music.track != nil && music.track?.source != .system }
+
     var body: some View {
         VStack(spacing: 0) {
             Spacer().frame(height: state.notch.height + 6)
+            if showsPlayer {
+                ExpandedPlayer()
+                    .transition(.blurScale)
+            } else {
+                homeTiles
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .animation(.spring(duration: 0.5, bounce: 0.18), value: showsPlayer)
+        .onAppear { shown = true }
+    }
+
+    @ViewBuilder
+    private var homeTiles: some View {
+        VStack(spacing: 0) {
             HomeHero(shown: shown)
             Spacer().frame(height: 8)
             DockTier(shown: shown)
@@ -877,10 +896,7 @@ struct HomeSurface: View {
                 .frame(width: 580, height: 92)
                 .tile()
                 .reveal(shown, delay: 0.08)
-            Spacer(minLength: 0)
         }
-        .frame(width: width, height: height, alignment: .top)
-        .onAppear { shown = true }
     }
 }
 
@@ -894,10 +910,12 @@ struct MediaButton: View {
     var body: some View {
         Button {
             taps += 1
+            Haptics.tap()
             NowPlayingModel.shared.send(key)
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: big ? 18 : 14, weight: .bold))
+                .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: taps)
                 .foregroundStyle(big ? Color.black : Color.white.opacity(0.9))
                 .frame(width: big ? 44 : 32, height: big ? 44 : 32)

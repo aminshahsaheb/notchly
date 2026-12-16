@@ -77,3 +77,8 @@ Survives sleep and wake, full-screen apps, two displays, a Mac without a notch, 
 1. Official support floor: macOS 14 and up (needed for EventKit full access and Observation).
 2. Free and open source only, or a paid tier later? This decides how early to invest in notarization.
 3. Should the app dock stay on the home page by default, or become an optional card?
+
+
+## Status (1.8.0)
+Done: expanded player with seek and volume; clipboard privacy centre; browser page title and site; lighter idle polling; livelier wave and touch feel (`Docs/DESIGN_V2.md`).
+Moved: the hover tracking panel stays an experiment, because a transparent window may not receive pointer events on every macOS version; it must be tried on real hardware before it replaces the global monitor. The activity coordinator (E1) and the test target (E3) are next, together with splitting the package into a library and the app so the logic can be tested.

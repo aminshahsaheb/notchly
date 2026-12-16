@@ -20,10 +20,18 @@ struct SettingsView: View {
     @AppStorage("lowBattery") private var lowBattery = true
     @AppStorage("reorderByHold") private var reorderByHold = true
     @AppStorage("hotkey") private var hotkey = true
+    @AppStorage("clipboardPaused") private var clipboardPaused = false
+    @AppStorage("clipboardRetention") private var clipboardRetention = 0
+    @State private var excludedApps = Array(ClipboardPrivacy.excluded()).sorted()
     @AppStorage("modules") private var modules = Defaults.modules
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
     private var appIDs: [String] { apps.split(separator: ",").map(String.init) }
+
+    private func appName(_ id: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    }
 
     var body: some View {
         Form {
@@ -48,6 +56,40 @@ struct SettingsView: View {
                 Button("Open Automation settings") { PrivacyPane.automation.open() }
                 Button("Allow Accessibility (play, next, previous for other apps)") { Accessibility.ask() }
                 Text("The play, previous and next buttons need these. If a button does nothing, the hero tile says which one is missing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Clipboard privacy") {
+                Toggle("Pause capturing", isOn: $clipboardPaused)
+                Picker("Forget items after", selection: $clipboardRetention) {
+                    Text("Never (until Notchly quits)").tag(0)
+                    Text("15 minutes").tag(15)
+                    Text("1 hour").tag(60)
+                    Text("1 day").tag(1440)
+                }
+                ForEach(excludedApps, id: \.self) { id in
+                    HStack {
+                        Text(appName(id))
+                        Spacer()
+                        Button("Remove") {
+                            excludedApps.removeAll { $0 == id }
+                            ClipboardPrivacy.setExcluded(Set(excludedApps))
+                        }
+                    }
+                }
+                Menu("Never keep copies from...") {
+                    ForEach(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
+                        .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }, id: \.processIdentifier) { app in
+                        Button(app.localizedName ?? app.bundleIdentifier ?? "") {
+                            if let id = app.bundleIdentifier, !excludedApps.contains(id) {
+                                excludedApps = (excludedApps + [id]).sorted()
+                                ClipboardPrivacy.setExcluded(Set(excludedApps))
+                            }
+                        }
+                    }
+                }
+                Button("Clear the clipboard history now") { ClipboardStore.shared.clear() }
+                Text("The history lives in memory only and is never written to disk. Items from password managers are skipped, and nothing copied while an app in this list is in front is kept.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

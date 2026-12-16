@@ -62,6 +62,7 @@ The Terminal command above avoids this prompt entirely.
 - **Glass, like Control Center** — three surfaces: **Frosted**, **Liquid Glass** (Apple's real macOS 26 material) and pure-black **Obsidian**. The island stays pure black where it meets the notch and dissolves into the glass below
 - **A smart edge light** — it takes its colour from what is happening: the artwork while music plays, amber for a timer, green while charging, otherwise the wallpaper behind the notch; it brightens where your cursor is and flashes on events
 - **Now playing** from Music and Spotify: artwork, title, progress, controls; the artwork's colour tints the tile
+- **Expanded player:** click the title in the now-playing tile for a large cover, a seek bar and the player's volume
 - **Any app that makes sound** (a browser tab, a video player, a call): its icon and a live waveform appear beside the notch and the media keys drive it. macOS exposes no song title for other apps, so title and artwork stay specific to Music and Spotify
 - **Live activities** — a running timer, a charger plug-in or music grows compact "wings" beside the closed notch, like the Dynamic Island; a second activity splits off as a small bubble; the island opens by itself when a timer ends
 - **Privacy indicators** — an orange microphone or a green camera icon appears beside the notch while any app is using them, like on the iPhone
@@ -101,6 +102,7 @@ Notchly asks for nothing at install. Some buttons need a permission the first ti
 | --- | --- | --- |
 | Automation (Music, Spotify) | play, previous, next, and the artwork and position of the song | System Settings → Privacy & Security → Automation |
 | Accessibility | play, previous, next for other apps (a browser tab, a video) through the system media keys | System Settings → Privacy & Security → Accessibility |
+| Automation (a browser) | showing which page is playing (title and site); it reads tab titles and addresses on this Mac, only while a browser makes sound | System Settings → Privacy & Security → Automation |
 | Microphone and camera | nothing: the island only notices *that* they are in use, it never records | none |
 
 Settings → **Permissions** has a button for each.

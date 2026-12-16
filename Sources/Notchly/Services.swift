@@ -5,10 +5,32 @@ import CoreMediaIO
 
 /// In-memory clipboard history (never written to disk). Skips items marked concealed/transient
 /// (password managers). Polls only the cheap integer changeCount.
+/// What the clipboard history is allowed to keep, decided by the user (Settings, "Clipboard privacy").
+enum ClipboardPrivacy {
+    /// Password managers and the like: nothing copied while one of these is in front is kept.
+    static let defaultExcluded = [
+        "com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx",
+        "com.bitwarden.desktop", "org.keepassxc.keepassxc", "com.apple.keychainaccess", "com.apple.Passwords",
+        "com.lastpass.LastPass", "com.dashlane.Dashlane"
+    ]
+
+    static func excluded() -> Set<String> {
+        if let raw = UserDefaults.standard.string(forKey: "clipboardExcluded") {
+            return Set(raw.split(separator: ",").map(String.init))
+        }
+        return Set(defaultExcluded)
+    }
+
+    static func setExcluded(_ ids: Set<String>) {
+        UserDefaults.standard.set(ids.sorted().joined(separator: ","), forKey: "clipboardExcluded")
+    }
+}
+
 @MainActor
 final class ClipboardStore: ObservableObject {
     static let shared = ClipboardStore()
     @Published private(set) var items: [String] = []
+    private var copiedAt: [String: Date] = [:]
     private var lastCount = NSPasteboard.general.changeCount
     private var timer: Timer?
 
@@ -17,13 +39,31 @@ final class ClipboardStore: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if !PowerState.asleep { self?.poll() } }
         }
+        timer?.tolerance = 0.3
+    }
+
+    /// Forgets items older than the retention the user chose (0 = keep until Notchly quits).
+    private func prune() {
+        let minutes = UserDefaults.standard.integer(forKey: "clipboardRetention")
+        guard minutes > 0, !items.isEmpty else { return }
+        let cutoff = Date().addingTimeInterval(-Double(minutes) * 60)
+        let keep = items.filter { (copiedAt[$0] ?? .distantFuture) >= cutoff }
+        if keep.count != items.count {
+            items = keep
+            copiedAt = copiedAt.filter { keep.contains($0.key) }
+        }
     }
 
     private func poll() {
+        prune()
         let pb = NSPasteboard.general
         guard pb.changeCount != lastCount else { return }
         lastCount = pb.changeCount
         guard UserDefaults.standard.bool(forKey: "clipboard") else { return }   // opt-in
+        guard !UserDefaults.standard.bool(forKey: "clipboardPaused") else { return }
+        // Whoever is in front is who copied: nothing from an excluded app is kept.
+        if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+           ClipboardPrivacy.excluded().contains(front) { return }
         let hidden = pb.types?.contains {
             $0.rawValue == "org.nspasteboard.ConcealedType" || $0.rawValue == "org.nspasteboard.TransientType"
         } ?? false
@@ -32,10 +72,14 @@ final class ClipboardStore: ObservableObject {
               !s.isEmpty else { return }
         items.removeAll { $0 == s }
         items.insert(s, at: 0)
-        if items.count > 20 { items.removeLast() }
+        copiedAt[s] = Date()
+        if items.count > 20 { copiedAt[items.removeLast()] = nil }
     }
 
-    func clear() { items.removeAll() }
+    func clear() {
+        items.removeAll()
+        copiedAt.removeAll()
+    }
 
     func copy(_ s: String) {
         let pb = NSPasteboard.general
@@ -124,6 +168,7 @@ final class BatteryModel: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        timer?.tolerance = 2
     }
 
     func refresh() {
@@ -267,6 +312,7 @@ final class PrivacyModel: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if !PowerState.asleep { self?.refresh() } }
         }
+        timer?.tolerance = 1
     }
 
     func refresh() {
@@ -393,5 +439,14 @@ final class PowerState {
                 MainActor.assumeIsolated { self?.displayAsleep = false }
             }
         }
+    }
+}
+
+
+/// Haptic feedback on the trackpad, only when the user has it switched on.
+enum Haptics {
+    static func tap(_ pattern: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
+        guard (UserDefaults.standard.object(forKey: "haptics") as? Bool) ?? Defaults.haptics else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
     }
 }

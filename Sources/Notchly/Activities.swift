@@ -204,25 +204,41 @@ struct CompactWings: View {
                 .frame(width: 7, height: 7)
                 .shadow(color: (privacy.cameraInUse ? DS.green : DS.amber).opacity(0.9), radius: 4)
         case .music:
-            Waveform(color: music.accent)
+            Waveform(color: music.accent, playing: music.isPlaying, seed: music.track?.title.count ?? 0)
         }
     }
 }
 
 /// Four bars dancing while music plays (the live-activity waveform).
+/// Five bars that dance. It is not the real sound (that would need the permission to record system audio),
+/// but it moves like music does: each bar mixes three sines of unrelated speeds, a slow "phrase" lifts and
+/// relaxes all of them together, and `seed` makes every song dance differently. When playback pauses the
+/// bars settle to a flat line.
 struct Waveform: View {
     let color: Color
+    var playing = true
+    var seed = 0
+
+    private func level(_ i: Int, _ t: Double) -> Double {
+        let f = Double((i + seed) % 7)
+        let a = sin(t * (2.1 + f * 0.37) + Double(i) * 1.7)
+        let b = sin(t * (3.7 + f * 0.23) + Double(i) * 0.9) * 0.6
+        let c = sin(t * 0.8 + Double(i)) * 0.4
+        return min(1, max(0, 0.5 + 0.28 * (a + b + c)))
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20)) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !playing)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2) {
-                ForEach(0..<4, id: \.self) { i in
+                ForEach(0..<5, id: \.self) { i in
                     Capsule()
                         .fill(color)
-                        .frame(width: 2.5, height: 5 + 9 * CGFloat(abs(sin(t * (2.2 + Double(i) * 0.7) + Double(i)))))
+                        .frame(width: 2.5, height: playing ? 4 + 12 * CGFloat(level(i, t)) : 3)
                 }
             }
             .frame(height: 16)
+            .animation(.spring(duration: 0.4, bounce: 0.2), value: playing)
         }
     }
 }
@@ -251,6 +267,183 @@ struct HomeHero: View {
         .tile(tint: playing ? music.accent : nil)
         .dropIn(shown, delay: 0.04)
         .parallax(5)
+    }
+}
+
+/// A slider like the iPhone's: a thin thumb at rest, which swells into a glass lens while you hold it, with a
+/// tap you can feel when you reach either end.
+struct GlassSlider: View {
+    let value: Double                         // 0...1
+    var onChange: (Double) -> Void = { _ in }
+    let onCommit: (Double) -> Void
+    @State private var dragging = false
+    @State private var dragValue = 0.0
+    @State private var atEdge = false
+
+    @ViewBuilder
+    private var thumb: some View {
+        if dragging, #available(macOS 26, *) {
+            Capsule().fill(Color.white.opacity(0.08)).glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            Capsule().fill(Color.white).shadow(color: .black.opacity(0.35), radius: dragging ? 5 : 2, y: 1)
+        }
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let shown = min(1, max(0, dragging ? dragValue : value))
+            let thumbWidth: CGFloat = dragging ? 30 : 4
+            let thumbHeight: CGFloat = dragging ? 20 : 12
+            let x = min(max(thumbWidth / 2, g.size.width * CGFloat(shown)), g.size.width - thumbWidth / 2)
+            ZStack(alignment: .leading) {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.18))
+                    Capsule()
+                        .fill(Color.white.opacity(0.95))
+                        .frame(width: max(0, g.size.width * CGFloat(shown)))
+                }
+                .frame(height: dragging ? 7 : 5)
+                .frame(maxHeight: .infinity)
+                thumb
+                    .frame(width: thumbWidth, height: thumbHeight)
+                    .position(x: x, y: g.size.height / 2)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        dragging = true
+                        dragValue = Double(min(1, max(0, drag.location.x / max(1, g.size.width))))
+                        let edge = dragValue <= 0.001 || dragValue >= 0.999
+                        if edge && !atEdge { Haptics.tap(.levelChange) }
+                        atEdge = edge
+                        onChange(dragValue)
+                    }
+                    .onEnded { _ in
+                        dragging = false
+                        atEdge = false
+                        onCommit(dragValue)
+                    }
+            )
+            .animation(.spring(duration: 0.25, bounce: 0.3), value: dragging)
+        }
+        .frame(height: 18)
+    }
+}
+
+/// The song's progress with the times; drag it to jump.
+struct PlayerScrubber: View {
+    @ObservedObject private var music = NowPlayingModel.shared
+    let duration: Double
+    @State private var scrubbing: Double?
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.25)) { ctx in
+            let position = scrubbing.map { $0 * duration } ?? music.livePosition(at: ctx.date)
+            VStack(spacing: 1) {
+                GlassSlider(value: position / max(duration, 1),
+                            onChange: { scrubbing = $0 },
+                            onCommit: { fraction in
+                                music.seek(to: fraction * duration)
+                                scrubbing = nil
+                            })
+                HStack {
+                    Text(Self.format(position))
+                    Spacer()
+                    Text("-" + Self.format(max(0, duration - position)))
+                }
+                .font(.system(size: 10, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static func format(_ seconds: Double) -> String {
+        let s = Int(seconds)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// The iPhone's expanded state for music: a large cover, the seek bar, the controls and the player's volume.
+/// It replaces the home page's tiles; the chevron (or leaving the island) brings them back.
+struct ExpandedPlayer: View {
+    @EnvironmentObject var state: NotchState
+    @ObservedObject private var music = NowPlayingModel.shared
+
+    var body: some View {
+        if let track = music.track, track.source != .system {
+            HStack(alignment: .top, spacing: 18) {
+                Button {
+                    openApp(track.source == .music ? "com.apple.Music" : "com.spotify.client", then: state)
+                } label: { cover }
+                .buttonStyle(HoverPressStyle(hoverScale: 1.03))
+                .help("Open \(track.source.appName)")
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title)
+                                .font(.system(size: 17, weight: .semibold))
+                                .lineLimit(1)
+                            Text(track.artist.isEmpty ? track.album : track.artist)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Button { music.collapse() } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(HoverPressStyle(hoverScale: 1.15))
+                        .help("Collapse")
+                        .accessibilityLabel("Collapse the player")
+                    }
+                    Spacer(minLength: 4)
+                    if music.hasPosition && track.duration > 0 { PlayerScrubber(duration: track.duration) }
+                    Spacer(minLength: 2)
+                    HStack(spacing: 14) {
+                        Spacer(minLength: 0)
+                        MediaButton(symbol: "backward.fill", key: .previous, big: false, label: "Previous")
+                        MediaButton(symbol: music.isPlaying ? "pause.fill" : "play.fill", key: .playPause, big: true,
+                                    label: music.isPlaying ? "Pause" : "Play")
+                        MediaButton(symbol: "forward.fill", key: .next, big: false, label: "Next")
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 2)
+                    HStack(spacing: 8) {
+                        Image(systemName: "speaker.fill").font(.system(size: 9)).foregroundStyle(.secondary)
+                        GlassSlider(value: music.volume, onCommit: { music.setVolume($0) })
+                        Image(systemName: "speaker.wave.3.fill").font(.system(size: 9)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(16)
+            .frame(width: 540, height: 176)
+            .tile(tint: music.accent)
+            .onAppear { music.refreshVolume() }
+        }
+    }
+
+    private var cover: some View {
+        Group {
+            if let image = music.artwork {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(colors: [music.accent.opacity(0.7), music.accent.opacity(0.25)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note").font(.system(size: 40, weight: .semibold))
+                }
+            }
+        }
+        .frame(width: 124, height: 124)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: music.accent.opacity(0.5), radius: 16, y: 6)
     }
 }
 
@@ -283,8 +476,17 @@ struct NowPlayingTile: View {
                     if music.hasPosition && track.duration > 0 { progress(duration: track.duration) }
                     else if track.source == .system {
                         HStack(spacing: 8) {
-                            Waveform(color: music.accent)
+                            Waveform(color: music.accent, playing: music.isPlaying, seed: track.title.count)
                             Spacer(minLength: 0)
+                            if music.needsBrowserAccess {
+                                Button { music.requestBrowserAccess() } label: {
+                                    Text("Show the page")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(music.accent)
+                                }
+                                .buttonStyle(HoverPressStyle(hoverScale: 1.05))
+                                .help("Allow Notchly to read this browser's tab titles, to show which page is playing")
+                            }
                             Button { AudioWatcher.ignore(track.bundleID) } label: {
                                 Image(systemName: "eye.slash")
                                     .font(.system(size: 10, weight: .semibold))
@@ -297,6 +499,12 @@ struct NowPlayingTile: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard track.source != .system else { return }
+                    withAnimation(.spring(duration: 0.5, bounce: 0.18)) { music.expanded = true }
+                }
+                .help(track.source == .system ? "" : "Click to expand the player")
                 HStack(spacing: 4) {
                     MediaButton(symbol: "backward.fill", key: .previous, big: false, label: "Previous")
                     MediaButton(symbol: music.isPlaying ? "pause.fill" : "play.fill", key: .playPause, big: true,

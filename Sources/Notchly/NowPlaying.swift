@@ -40,7 +40,15 @@ final class NowPlayingModel: ObservableObject {
     }
     @Published private(set) var issue: ControlIssue?
 
-    @Published private(set) var track: Track?
+    @Published private(set) var track: Track? {
+        didSet { if track == nil || track?.source == .system { expanded = false } }
+    }
+    /// The expanded player (large cover, seek bar, volume) replaces the home page's tiles while this is true.
+    @Published var expanded = false
+    @Published private(set) var volume: Double = 0.5
+    /// True when a browser is the source but Notchly may not yet read its tab titles (the tile offers a button).
+    @Published private(set) var needsBrowserAccess = false
+    private var detailTask: Task<Void, Never>?
     @Published private(set) var isPlaying = false
     @Published private(set) var artwork: NSImage?
     @Published private(set) var accent: Color = DS.rose
@@ -48,7 +56,10 @@ final class NowPlayingModel: ObservableObject {
 
     /// Set by the controller: the position is only polled while the island is open.
     var isOpen = false {
-        didSet { if oldValue != isOpen { updatePolling() } }
+        didSet {
+            if oldValue != isOpen { updatePolling() }
+            if !isOpen { expanded = false }
+        }
     }
 
     /// Called when a different track starts (the island's edge light flashes).
@@ -166,7 +177,7 @@ final class NowPlayingModel: ObservableObject {
     func setSystemAudio(bundleID: String) {
         if let t = track, t.source != .system, isPlaying { return }
         guard let app = AppCatalog.shared.entry(for: bundleID) else { return }
-        if let t = track, t.source == .system, t.title == app.name, isPlaying { return }
+        if let t = track, t.source == .system, t.bundleID == bundleID, isPlaying { return }
         artworkTask?.cancel()
         track = Track(title: app.name, artist: "Playing audio", album: "", source: .system, duration: 0, bundleID: bundleID)
         artwork = app.icon
@@ -175,15 +186,91 @@ final class NowPlayingModel: ObservableObject {
         isPlaying = true
         updatePolling()
         onTrackChange?()
+        needsBrowserAccess = false
+        startDetailLookup(bundleID: bundleID, appName: app.name)
+    }
+
+    /// For a browser: the title and site of the page that is probably playing, instead of just the browser's name.
+    private func startDetailLookup(bundleID: String, appName: String) {
+        detailTask?.cancel()
+        guard let browser = BrowserTabs.browsers[bundleID] else { return }
+        detailTask = Task { [weak self] in
+            guard await Automation.allowed(bundleID, ask: false) else { self?.needsBrowserAccess = true; return }
+            while !Task.isCancelled {
+                guard let self, self.track?.source == .system, self.track?.bundleID == bundleID else { return }
+                if let page = await BrowserTabs.playingPage(in: browser) {
+                    self.applySystemDetail(title: page.title, subtitle: "\(page.site) \u{00B7} \(appName)")
+                }
+                try? await Task.sleep(for: .seconds(6))
+            }
+        }
+    }
+
+    private func applySystemDetail(title: String, subtitle: String) {
+        guard var t = track, t.source == .system, t.title != title || t.artist != subtitle else { return }
+        t.title = title
+        t.artist = subtitle
+        track = t
+    }
+
+    /// The "Show the page" button: asks macOS for permission to read this browser's tab titles.
+    func requestBrowserAccess() {
+        guard let t = track, t.source == .system, let browser = BrowserTabs.browsers[t.bundleID] else { return }
+        let name = AppCatalog.shared.entry(for: t.bundleID)?.name ?? browser.scriptName
+        Task {
+            if await Automation.allowed(browser.bundleID, ask: true) {
+                needsBrowserAccess = false
+                startDetailLookup(bundleID: browser.bundleID, appName: name)
+            } else {
+                issue = .automation(app: browser.scriptName)
+            }
+        }
     }
 
     func clearSystemAudio() {
         guard track?.source == .system else { return }
+        detailTask?.cancel()
+        needsBrowserAccess = false
         track = nil
         artwork = nil
         isPlaying = false
         hasPosition = false
         updatePolling()
+    }
+
+    // MARK: The expanded player
+
+    func collapse() {
+        withAnimation(.spring(duration: 0.45, bounce: 0.18)) { expanded = false }
+    }
+
+    /// Jumps to a place in the song (Music and Spotify).
+    func seek(to seconds: Double) {
+        guard let source = track?.source, source != .system else { return }
+        let target = max(0, min(seconds, track?.duration ?? seconds))
+        setPosition(target)                                   // the bar moves at once
+        let bundleID = source == .music ? "com.apple.Music" : "com.spotify.client"
+        Task {
+            guard await Automation.allowed(bundleID, ask: true) else { issue = .automation(app: source.appName); return }
+            _ = await Self.osascriptDetailed("tell application \"\(source.appName)\" to set player position to \(target)")
+        }
+    }
+
+    /// Reads the player's own volume (not the Mac's) when the expanded player opens.
+    func refreshVolume() {
+        guard let source = track?.source, source != .system else { return }
+        Task {
+            let run = await Self.osascriptDetailed("tell application \"\(source.appName)\" to get sound volume")
+            guard run.status == 0, let level = Double(run.output.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+            volume = min(1, max(0, level / 100))
+        }
+    }
+
+    func setVolume(_ value: Double) {
+        guard let source = track?.source, source != .system else { return }
+        volume = min(1, max(0, value))
+        let level = Int((volume * 100).rounded())
+        Task { _ = await Self.osascriptDetailed("tell application \"\(source.appName)\" to set sound volume to \(level)") }
     }
 
     // MARK: Commands

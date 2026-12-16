@@ -21,11 +21,24 @@ final class AudioWatcher {
 
     private init() {}
 
+    private var interval: TimeInterval = 0
+
     func start() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        schedule(1.0)
+    }
+
+    /// Looks once a second while nothing plays and twice a second once something does (to confirm it quickly
+    /// and to notice the end of playback).
+    private func schedule(_ seconds: TimeInterval) {
+        guard seconds != interval else { return }
+        interval = seconds
+        timer?.invalidate()
+        let t = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        t.tolerance = seconds * 0.3
+        timer = t
     }
 
     private func tick() {
@@ -36,12 +49,14 @@ final class AudioWatcher {
             model.clearSystemAudio()
             seen = 0
             missed = 0
+            schedule(4)
             return
         }
         let owners = Self.activeOwners()
         guard !owners.isEmpty else {
             seen = 0
             missed += 1
+            schedule(model.track?.source == .system ? 0.5 : 1.0)
             if missed >= 4 {                                   // a couple of seconds of silence: it stopped
                 model.clearSystemAudio()
                 current = nil
@@ -49,6 +64,7 @@ final class AudioWatcher {
             return
         }
         missed = 0
+        schedule(0.5)
         let pick = owners.first { $0 == current } ?? owners[0]
         if pick == candidate { seen += 1 } else { candidate = pick; seen = 1 }
         if seen >= 2 {                                         // sustained for about a second: not a beep
