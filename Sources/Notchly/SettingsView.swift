@@ -28,11 +28,6 @@ struct SettingsView: View {
     @State private var login = SMAppService.mainApp.status == .enabled
     private var appIDs: [String] { apps.split(separator: ",").map(String.init) }
 
-    private func appName(_ id: String) -> String {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
-        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-    }
-
     var body: some View {
         Form {
             Section("Behavior") {

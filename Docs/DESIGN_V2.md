@@ -52,3 +52,9 @@ Next, in order: (1) merge and separate of the wing and the bubble with `GlassEff
 1. Should the island always be dark glass, or follow light mode on a light wallpaper?
 2. Is a small fixed set of accent colours for non-music activities better than deriving everything from the wallpaper?
 3. Should hovering a wing open the whole island (today) or only the matching expanded view (iPhone-like)?
+
+
+## Review round 1 (an outside design review of the screenshots and the source)
+Applied: softer rim glow, shadow and tiles; 10 pt labels; a smaller blur and scale in swaps; Reduce Motion everywhere; Increase Contrast (`colorSchemeContrast`); 36 pt hit areas for the media buttons; a 128 pt cover.
+Not applied, on purpose: renumbering the whole layout to a strict 8 pt grid (island 624 by 248, dock pitch 80, system cards 176 by 120). The numbers are hard-wired in several places (scroller widths, reorder maths, panel size) and the gain is small; it is better done as one careful pass with measurements. Also not applied: the "Island 38, inset 14, tile 24" radii stay, because they are concentric and match the hardware notch.
+Corrected: the review proposed `@Environment(\.accessibilityContrast)`, which does not exist in SwiftUI; the right key is `\.colorSchemeContrast`.

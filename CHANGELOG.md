@@ -2,7 +2,15 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
-## [1.8.0]
+## [1.8.1]
+
+- **Fixes the build of 1.8.0**, which never shipped: Settings had two helpers with the same name (`appName`). Everything listed under 1.8.0 is in this release
+- **Calmer material** after a design review: the edge light is softer (less neon), the shadow lighter, the inner tiles a little quieter, the labels one point larger (10 pt), the page and player swap blurs less
+- **Reduce Motion now covers everything:** entrances become a short fade, the parallax and the edge light's breathing stop, the wave holds still
+- **Increase Contrast** is respected: tiles get a firmer border and fill
+- Bigger controls: the previous and next buttons have a 36 pt hit area, the cover in the expanded player is 128 pt
+
+## [1.8.0] (never shipped: the build failed, see 1.8.1)
 
 - **Expanded player.** Click the title in the now-playing tile (Music or Spotify) and the home page becomes the iPhone's expanded state: a large cover, a seek bar you can drag to jump anywhere in the song, the controls, and the player's volume. The chevron, or leaving the island, folds it back
 - **Clipboard privacy centre** (Settings): pause capturing; forget items after 15 minutes, 1 hour or 1 day; a list of apps whose copies are never kept (password managers are in it by default, add any running app); clear the history now. The history is still memory-only

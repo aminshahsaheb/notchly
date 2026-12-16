@@ -218,6 +218,7 @@ struct Waveform: View {
     let color: Color
     var playing = true
     var seed = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func level(_ i: Int, _ t: Double) -> Double {
         let f = Double((i + seed) % 7)
@@ -228,13 +229,13 @@ struct Waveform: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !playing)) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !playing || reduceMotion)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2) {
                 ForEach(0..<5, id: \.self) { i in
                     Capsule()
                         .fill(color)
-                        .frame(width: 2.5, height: playing ? 4 + 12 * CGFloat(level(i, t)) : 3)
+                        .frame(width: 2.5, height: playing ? (reduceMotion ? 10 : 4 + 12 * CGFloat(level(i, t))) : 3)
                 }
             }
             .frame(height: 16)
@@ -440,10 +441,10 @@ struct ExpandedPlayer: View {
                 }
             }
         }
-        .frame(width: 124, height: 124)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
-        .shadow(color: music.accent.opacity(0.5), radius: 16, y: 6)
+        .frame(width: 128, height: 128)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: music.accent.opacity(0.28), radius: 12, y: 5)
     }
 }
 

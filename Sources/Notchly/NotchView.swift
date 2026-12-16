@@ -205,6 +205,7 @@ struct IslandShape: Shape {
 /// Performance rule: the blurred layers must not change from frame to frame. A blur is the most expensive
 /// thing on this screen; with a static gradient the GPU keeps it cached and only the opacity moves.
 struct RimLight: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var sheen: SheenModel
     let shape: IslandShape
     let drawn: CGFloat
@@ -226,22 +227,22 @@ struct RimLight: View {
             .init(color: Color.white.opacity(0), location: 0.12),
             .init(color: Color.white.opacity(0), location: 1)
         ], center: .center, angle: .degrees(aim - 21))
-        TimelineView(.animation(minimumInterval: 1.0 / 24)) { ctx in
+        TimelineView(.animation(minimumInterval: reduceMotion ? 1 : 1.0 / 24)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            let breathe = 0.86 + 0.14 * sin(t * 0.9)                       // the light slowly breathes
+            let breathe = reduceMotion ? 1 : 0.86 + 0.14 * sin(t * 0.9)                       // the light slowly breathes
             let since = ctx.date.timeIntervalSince(pulseAt)
-            let pulse = since < 2.5 ? exp(-since * 2.2) : 0                // a flash on events, decaying
+            let pulse = (reduceMotion || since >= 2.5) ? 0 : exp(-since * 2.2)                // a flash on events, decaying
             ZStack {
                 shape.trim(from: 0, to: drawn)
-                    .stroke(base, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .blur(radius: 9)
-                    .opacity(0.38)
+                    .stroke(base, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .blur(radius: 8)
+                    .opacity(0.22)
                 shape.trim(from: 0, to: drawn)
                     .stroke(base, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                    .opacity(0.85)
+                    .opacity(0.72)
                 shape.trim(from: 0, to: drawn)
                     .stroke(hot, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .opacity(active ? 0.9 : 0)
+                    .opacity(active ? 0.65 : 0)
                 if pulse > 0.02 {
                     shape.trim(from: 0, to: drawn)
                         .stroke(base, style: StrokeStyle(lineWidth: 4, lineCap: .round))
@@ -293,67 +294,89 @@ struct Sheen: View {
 // MARK: Motion building blocks
 
 struct Reveal: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let shown: Bool
     let delay: Double
     func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .blur(radius: shown ? 0 : 8)
-            .offset(y: shown ? 0 : -8)
-            .animation(.spring(duration: 0.42, bounce: 0.12).delay(delay), value: shown)
+        if reduceMotion {
+            content
+                .opacity(shown ? 1 : 0)
+                .animation(.easeOut(duration: 0.16), value: shown)
+        } else {
+            content
+                .opacity(shown ? 1 : 0)
+                .blur(radius: shown ? 0 : 8)
+                .offset(y: shown ? 0 : -8)
+                .animation(.spring(duration: 0.42, bounce: 0.12).delay(delay), value: shown)
+        }
     }
 }
-
-/// Slides in sideways from the middle (the wings leave the notch's axis).
 struct Slide: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let shown: Bool
     let from: CGFloat
     let delay: Double
     func body(content: Content) -> some View {
-        content
-            .offset(x: shown ? 0 : from)
-            .opacity(shown ? 1 : 0)
-            .blur(radius: shown ? 0 : 8)
-            .animation(.spring(duration: 0.6, bounce: 0.25).delay(delay), value: shown)
+        if reduceMotion {
+            content
+                .opacity(shown ? 1 : 0)
+                .animation(.easeOut(duration: 0.16), value: shown)
+        } else {
+            content
+                .offset(x: shown ? 0 : from)
+                .opacity(shown ? 1 : 0)
+                .blur(radius: shown ? 0 : 8)
+                .animation(.spring(duration: 0.6, bounce: 0.25).delay(delay), value: shown)
+        }
     }
 }
-
-/// Drops out of the notch itself and settles into place.
 struct DropIn: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let shown: Bool
     let delay: Double
     func body(content: Content) -> some View {
-        content
-            .offset(y: shown ? 0 : -28)
-            .scaleEffect(shown ? 1 : 0.86, anchor: .top)
-            .opacity(shown ? 1 : 0)
-            .blur(radius: shown ? 0 : 8)
-            .animation(.spring(duration: 0.52, bounce: 0.22).delay(delay), value: shown)
+        if reduceMotion {
+            content
+                .opacity(shown ? 1 : 0)
+                .animation(.easeOut(duration: 0.16), value: shown)
+        } else {
+            content
+                .offset(y: shown ? 0 : -28)
+                .scaleEffect(shown ? 1 : 0.86, anchor: .top)
+                .opacity(shown ? 1 : 0)
+                .blur(radius: shown ? 0 : 8)
+                .animation(.spring(duration: 0.52, bounce: 0.22).delay(delay), value: shown)
+        }
     }
 }
-
 struct Pop: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let shown: Bool
     let index: Int
     let base: Double
     func body(content: Content) -> some View {
-        content
-            .scaleEffect(shown ? 1 : 0.5)
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 10)
-            .animation(.spring(duration: 0.42, bounce: 0.3).delay(base + 0.03 * Double(index)), value: shown)
+        if reduceMotion {
+            content
+                .opacity(shown ? 1 : 0)
+                .animation(.easeOut(duration: 0.16), value: shown)
+        } else {
+            content
+                .scaleEffect(shown ? 1 : 0.5)
+                .opacity(shown ? 1 : 0)
+                .offset(y: shown ? 0 : 10)
+                .animation(.spring(duration: 0.42, bounce: 0.3).delay(base + 0.03 * Double(index)), value: shown)
+        }
     }
 }
-
-/// Depth: layers drift a few points against the cursor, nearer layers more than farther ones.
 struct Parallax: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var model: SheenModel
     @AppStorage("openWidth") private var openWidth = Defaults.openWidth
     @AppStorage("openHeight") private var openHeight = Defaults.openHeight
     let amount: CGFloat
 
     func body(content: Content) -> some View {
-        let active = model.point.x > -100
+        let active = model.point.x > -100 && !reduceMotion
         let dx: CGFloat = active ? max(-1, min(1, (model.point.x - openWidth / 2) / (openWidth / 2))) : 0
         let dy: CGFloat = active ? max(-1, min(1, (model.point.y - openHeight / 2) / (openHeight / 2))) : 0
         content
@@ -366,8 +389,8 @@ struct BlurScale: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {
         content
-            .scaleEffect(active ? 0.95 : 1)
-            .blur(radius: active ? 8 : 0)
+            .scaleEffect(active ? 0.985 : 1)
+            .blur(radius: active ? 4 : 0)
             .opacity(active ? 0 : 1)
     }
 }
@@ -417,7 +440,7 @@ struct ZoneLabel: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text)
-            .font(.system(size: 9, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
             .tracking(1.2)
             .foregroundStyle(.secondary)
     }
@@ -503,21 +526,23 @@ struct InkFade: View {
 /// A Control-Center-style tile: a lighter sheet of glass inside the glass, with a hairline specular edge.
 /// Its radius is concentric with the island's (island 38 − inset 14 = 24).
 struct Tile: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
     var tint: Color?
     var radius: CGFloat = 24
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let high = contrast == .increased          // "Increase contrast" in Accessibility settings
         content
             .background {
                 ZStack {
-                    shape.fill(Color.white.opacity(0.10))
-                    if let tint { shape.fill(tint.opacity(0.20)) }
+                    shape.fill(Color.white.opacity(high ? 0.12 : 0.08))
+                    if let tint { shape.fill(tint.opacity(high ? 0.12 : 0.14)) }
                 }
             }
             .overlay {
-                shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.05)],
-                                                  startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+                shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(high ? 0.50 : 0.24), Color.white.opacity(high ? 0.20 : 0.05)],
+                                                  startPoint: .top, endPoint: .bottom), lineWidth: high ? 1 : 0.75)
             }
     }
 }
@@ -672,7 +697,7 @@ struct NotchRoot: View {
             }
             .frame(width: openWidth, height: openHeight, alignment: .top)
             .clipShape(island)
-            .shadow(color: .black.opacity(open ? 0.50 : 0), radius: 18, y: 10)   // one shadow: each one is an offscreen blur
+            .shadow(color: .black.opacity(open ? 0.35 : 0), radius: 16, y: 8)   // one shadow: each one is an offscreen blur
             .opacity(visible)
 
             if open || state.glow > 0 {
@@ -918,7 +943,7 @@ struct MediaButton: View {
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: taps)
                 .foregroundStyle(big ? Color.black : Color.white.opacity(0.9))
-                .frame(width: big ? 44 : 32, height: big ? 44 : 32)
+                .frame(width: big ? 44 : 36, height: big ? 44 : 36)
                 .background {
                     if big {
                         Circle().fill(Color.white)
