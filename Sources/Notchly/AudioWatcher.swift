@@ -103,6 +103,7 @@ final class AudioWatcher {
 
     static func forgetIgnored() {
         UserDefaults.standard.removeObject(forKey: "audioIgnored")
+        UserDefaults.standard.removeObject(forKey: "audioNeedsAssertion")
     }
 
     // MARK: Is it really playing?
@@ -125,8 +126,9 @@ final class AudioWatcher {
     private static func ownersHoldingSleepAssertions() -> Set<String>? {
         guard let copy = copyAssertions else { return nil }
         var raw: Unmanaged<CFDictionary>?
-        guard copy(&raw) == 0, let cf = raw?.takeRetainedValue() else { return [] }
+        guard copy(&raw) == 0, let cf = raw?.takeRetainedValue() else { return nil }
         let dict = cf as NSDictionary
+        if dict.count == 0 { return nil }                       // the system listed nothing: it told us nothing
         let wanted: Set<String> = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep", "NoDisplaySleepAssertion",
                                    "NoIdleSleepAssertion", "PreventSystemSleep"]
         var owners = Set<String>()
@@ -182,8 +184,72 @@ final class AudioWatcher {
         }
         guard !owners.isEmpty else { return [] }
         let hidden = ignoredSet()
+        let awake = ownersHoldingSleepAssertions()               // nil: the system could not tell us
+        var learned = learnedAssertionApps()
+        var result: [String] = []
+        for owner in owners {
+            if hidden.contains(owner) { continue }
+            // A browser closes its audio stream when a tab is paused: sound alone is the truth.
+            if BrowserTabs.browsers[owner] != nil { result.append(owner); continue }
+            guard let awake else { result.append(owner); continue }
+            if awake.contains(owner) {
+                if !learned.contains(owner) { learned.insert(owner); saveLearnedAssertionApps(learned) }
+                result.append(owner)
+            } else if !learned.contains(owner) {
+                result.append(owner)            // an app that has never kept the Mac awake: sound alone decides
+            }
+            // else: it keeps the Mac awake while it plays, and is not doing so now: it is paused
+        }
+        return result
+    }
+
+    /// Players that keep an audio stream open while paused cannot be told from playing ones by sound alone.
+    /// Apps that have been seen holding a keep-awake assertion while playing are required to hold one; apps
+    /// that never do (some audio players) count as playing whenever they make sound.
+    private static func learnedAssertionApps() -> Set<String> {
+        Set((UserDefaults.standard.string(forKey: "audioNeedsAssertion") ?? "").split(separator: ",").map(String.init))
+    }
+
+    private static func saveLearnedAssertionApps(_ apps: Set<String>) {
+        UserDefaults.standard.set(apps.sorted().joined(separator: ","), forKey: "audioNeedsAssertion")
+    }
+
+    /// What the detection sees right now, as plain text, for the Settings button that copies it.
+    static func report() -> String {
+        var lines = ["Notchly audio detection report", "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"]
+        guard #available(macOS 14.2, *) else { return (lines + ["Needs macOS 14.2 or newer."]).joined(separator: "\n") }
+        let enabled = (UserDefaults.standard.object(forKey: "musicWings") as? Bool) ?? Defaults.musicWings
+        lines.append("setting \"show what is playing beside the notch\": \(enabled ? "on" : "OFF")")
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else {
+            return (lines + ["Could not list the audio processes."]).joined(separator: "\n")
+        }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else {
+            return (lines + ["Could not read the audio processes."]).joined(separator: "\n")
+        }
+        lines.append("audio processes known to macOS: \(objects.count)")
+        var sounding = 0
+        for object in objects {
+            guard let running = readUInt32(object, kAudioProcessPropertyIsRunningOutput), running != 0 else { continue }
+            sounding += 1
+            let pid = readUInt32(object, kAudioProcessPropertyPID).map { Int32(bitPattern: $0) } ?? 0
+            let raw = readString(object, kAudioProcessPropertyBundleID) ?? "?"
+            let resolved = pid > 0 ? ownerBundleID(pid: pid) : nil
+            let owner = resolved ?? Self.owner(of: raw) ?? "none"
+            lines.append("making sound: pid \(pid), \(raw), belongs to \(owner)")
+        }
+        if sounding == 0 { lines.append("nothing is making sound right now") }
         let awake = ownersHoldingSleepAssertions()
-        return owners.filter { (awake?.contains($0) ?? true) && !hidden.contains($0) }
+        lines.append("apps keeping the Mac awake: " + (awake.map { $0.isEmpty ? "(none)" : $0.sorted().joined(separator: ", ") } ?? "unavailable"))
+        lines.append("apps that must keep it awake to count as playing: " + (learnedAssertionApps().sorted().joined(separator: ", ")))
+        lines.append("hidden by you: " + ignoredSet().sorted().joined(separator: ", "))
+        lines.append("result: " + activeOwners().joined(separator: ", "))
+        return lines.joined(separator: "\n")
     }
 
     /// Browsers and Electron apps play sound from helper processes ("com.google.Chrome.helper"); this walks

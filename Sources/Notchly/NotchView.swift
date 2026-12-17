@@ -236,10 +236,15 @@ struct RimLight: View {
                 shape.trim(from: 0, to: drawn)
                     .stroke(base, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .blur(radius: 8)
-                    .opacity(0.22)
+                    .opacity(0.14)
                 shape.trim(from: 0, to: drawn)
-                    .stroke(base, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                    .opacity(0.72)
+                    .stroke(base, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                    .opacity(0.42)
+                // The glass lip: a crisp white edge, brightest at the top, like light catching the edge of a pane.
+                shape.trim(from: 0, to: drawn)
+                    .stroke(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.08)],
+                                           startPoint: .top, endPoint: .bottom),
+                            style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
                 shape.trim(from: 0, to: drawn)
                     .stroke(hot, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                     .opacity(active ? 0.65 : 0)
@@ -674,6 +679,7 @@ struct NotchRoot: View {
                             .frame(maxHeight: .infinity, alignment: .bottom)
                             .transition(.opacity)
                     }
+                    OpenSweep(width: openWidth)
                     Sheen()
                         .frame(width: openWidth, height: openHeight)
                     // The pages sit side by side and slide with your fingers (a pager). Only the page you are on
@@ -698,6 +704,7 @@ struct NotchRoot: View {
             .frame(width: openWidth, height: openHeight, alignment: .top)
             .clipShape(island)
             .shadow(color: .black.opacity(open ? 0.35 : 0), radius: 16, y: 8)   // one shadow: each one is an offscreen blur
+            .shadow(color: (palette.count > 1 ? palette[1] : Color.white).opacity(open ? 0.20 : 0), radius: 34, y: 18)   // a halo in the activity's colour
             .opacity(visible)
 
             if open || state.glow > 0 {
@@ -1177,7 +1184,7 @@ struct DockTier: View {
             .parallax(2)
 
             HStack {
-                ZoneLabel(editing ? "DRAG TO REORDER" : "APPS · HOLD TO REORDER")
+                ZoneLabel(editing ? "DRAG TO REORDER" : "APPS")
                 Spacer()
                 ChipButton(title: editing ? "Done" : "Edit", active: editing) {
                     withAnimation(.spring(duration: 0.3, bounce: 0.3)) { editing.toggle() }
@@ -1431,5 +1438,29 @@ struct ClipboardSurface: View {
                 }
         }
         .buttonStyle(HoverPressStyle(hoverScale: 1.04))
+    }
+}
+
+
+/// A band of light that crosses the glass once as the island opens, the way light slides over a real pane.
+/// It plays once per opening and costs nothing afterwards; with Reduce Motion it does not play.
+struct OpenSweep: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let width: CGFloat
+    @State private var go = false
+
+    var body: some View {
+        if !reduceMotion {
+            Rectangle()
+                .fill(LinearGradient(colors: [Color.white.opacity(0), Color.white.opacity(0.16), Color.white.opacity(0)],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: 150, height: 420)
+                .rotationEffect(.degrees(20))
+                .offset(x: go ? width * 0.8 : -width * 0.8)
+                .allowsHitTesting(false)
+                .onAppear {
+                    withAnimation(.easeInOut(duration: 0.95).delay(0.1)) { go = true }
+                }
+        }
     }
 }

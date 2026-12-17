@@ -458,7 +458,7 @@ struct NowPlayingTile: View {
                 openSourceButton
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title)
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .lineLimit(1)
                     if let issue = music.issue {
                         Button { (issue == .accessibility ? PrivacyPane.accessibility : PrivacyPane.automation).open() } label: {
@@ -470,7 +470,7 @@ struct NowPlayingTile: View {
                         .buttonStyle(.plain)
                     } else {
                         Text(track.artist.isEmpty ? track.album : track.artist)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }

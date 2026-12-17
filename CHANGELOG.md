@@ -2,6 +2,12 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.8.2]
+
+- **Sound from a browser now shows up beside the notch.** The rule "an app only counts as playing while it holds a keep-awake assertion" was too strict: browsers do not always hold one while a tab plays. Now browsers count by sound alone (they close their audio stream when a tab is paused), an app is only required to hold the assertion once it has been seen holding it while playing, and an unreadable answer from the system means "unknown", never "nobody plays". Settings has a button that copies a report of what the detection sees, to settle any doubt in one paste
+- **A visibly different edge.** The coloured outline is now a glass lip (a crisp white edge, brightest at the top) with a soft halo in the activity's colour glowing on the desktop beneath the island, and a band of light crosses the glass once when it opens (not with Reduce Motion)
+- Bigger song title in the tile; the dock label is just "APPS" (hold an icon to reorder it, hover for the hint)
+
 ## [1.8.1]
 
 - **Fixes the build of 1.8.0**, which never shipped: Settings had two helpers with the same name (`appName`). Everything listed under 1.8.0 is in this release
