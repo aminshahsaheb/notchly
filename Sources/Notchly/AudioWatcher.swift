@@ -52,7 +52,8 @@ final class AudioWatcher {
             schedule(4)
             return
         }
-        let owners = Self.activeOwners()
+        let found = Self.activeOwners()
+        let owners = found.owners
         guard !owners.isEmpty else {
             seen = 0
             missed += 1
@@ -65,7 +66,14 @@ final class AudioWatcher {
         }
         missed = 0
         schedule(0.5)
-        let pick = owners.first { $0 == current } ?? owners[0]
+        // Keep what is shown while it still plays, unless something with stronger evidence (keeping the Mac awake)
+        // has appeared: a silent stream must never hold the slot while a real video plays elsewhere.
+        let pick: String
+        if let current, owners.contains(current), found.strong.isEmpty || found.strong.contains(current) {
+            pick = current
+        } else {
+            pick = owners[0]
+        }
         if pick == candidate { seen += 1 } else { candidate = pick; seen = 1 }
         if seen >= 2 {                                         // sustained for about a second: not a beep
             current = pick
@@ -155,17 +163,29 @@ final class AudioWatcher {
         return Bundle(path: appPath)?.bundleIdentifier
     }
 
-    /// Bundle identifiers of the apps that are really playing, in a stable order.
-    static func activeOwners() -> [String] {
-        guard #available(macOS 14.2, *) else { return [] }
+    /// What the detection found: the apps making sound (the ones that also keep the Mac awake first: that is
+    /// the strongest evidence) and which of them those are.
+    struct Detection {
+        var owners: [String] = []
+        var strong: Set<String> = []
+    }
+
+    /// Apps whose sound comes from a process shared with other apps. Safari's pages play through WebKit's GPU
+    /// process, which also serves Mail, Notes and every other app that shows web content, and which can hold a
+    /// silent stream open. Sound alone proves nothing there: they must also keep the Mac awake while they play.
+    private static let strictOwners: Set<String> = ["com.apple.Safari"]
+
+    /// The apps that are really playing.
+    static func activeOwners() -> Detection {
+        guard #available(macOS 14.2, *) else { return Detection() }
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
         let system = AudioObjectID(kAudioObjectSystemObject)
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return Detection() }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return Detection() }
 
         let myPID = ProcessInfo.processInfo.processIdentifier
         var owners: [String] = []
@@ -182,25 +202,28 @@ final class AudioWatcher {
             guard let owner = resolved ?? owner(of: raw), !handledElsewhere.contains(owner) else { continue }
             if !owners.contains(owner) { owners.append(owner) }
         }
-        guard !owners.isEmpty else { return [] }
+        guard !owners.isEmpty else { return Detection() }
         let hidden = ignoredSet()
         let awake = ownersHoldingSleepAssertions()               // nil: the system could not tell us
         var learned = learnedAssertionApps()
-        var result: [String] = []
+        var found = Detection()
+        var soundOnly: [String] = []
         for owner in owners {
             if hidden.contains(owner) { continue }
-            // A browser closes its audio stream when a tab is paused: sound alone is the truth.
-            if BrowserTabs.browsers[owner] != nil { result.append(owner); continue }
-            guard let awake else { result.append(owner); continue }
-            if awake.contains(owner) {
+            if awake?.contains(owner) == true {                   // making sound AND keeping the Mac awake: playing
                 if !learned.contains(owner) { learned.insert(owner); saveLearnedAssertionApps(learned) }
-                result.append(owner)
-            } else if !learned.contains(owner) {
-                result.append(owner)            // an app that has never kept the Mac awake: sound alone decides
+                found.owners.append(owner)
+                found.strong.insert(owner)
+                continue
             }
-            // else: it keeps the Mac awake while it plays, and is not doing so now: it is paused
+            // No assertion: is sound alone enough?
+            if let browser = BrowserTabs.browsers[owner], !browser.safari { soundOnly.append(owner); continue }   // Chrome and its relatives close the stream when a tab is paused
+            guard awake != nil else { soundOnly.append(owner); continue }       // the system could not tell us
+            if strictOwners.contains(owner) || learned.contains(owner) { continue }   // it must keep the Mac awake and does not: silent or paused
+            soundOnly.append(owner)                               // an app that never keeps the Mac awake
         }
-        return result
+        found.owners += soundOnly
+        return found
     }
 
     /// Players that keep an audio stream open while paused cannot be told from playing ones by sound alone.
@@ -248,7 +271,9 @@ final class AudioWatcher {
         lines.append("apps keeping the Mac awake: " + (awake.map { $0.isEmpty ? "(none)" : $0.sorted().joined(separator: ", ") } ?? "unavailable"))
         lines.append("apps that must keep it awake to count as playing: " + (learnedAssertionApps().sorted().joined(separator: ", ")))
         lines.append("hidden by you: " + ignoredSet().sorted().joined(separator: ", "))
-        lines.append("result: " + activeOwners().joined(separator: ", "))
+        let found = activeOwners()
+        lines.append("must keep the Mac awake to count (shared sound process): " + strictOwners.sorted().joined(separator: ", "))
+        lines.append("result: " + found.owners.joined(separator: ", ") + "   (also keeping the Mac awake: " + found.strong.sorted().joined(separator: ", ") + ")")
         return lines.joined(separator: "\n")
     }
 

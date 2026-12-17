@@ -2,6 +2,11 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.8.3]
+
+- **Fix: Safari showed up when nothing played in Safari, and held the slot while Chrome really played.** Safari's pages (like those of Mail, Notes and every other app with web content) play through WebKit's shared GPU process, which can keep a silent stream open. Sound alone is no longer enough for Safari: it must also keep the Mac awake while it plays, which a real video or song does. Chrome and the other Chromium browsers still count by sound alone
+- When two apps seem to play, the one that also keeps the Mac awake wins, and what is shown is no longer kept just because it was there first
+
 ## [1.8.2]
 
 - **Sound from a browser now shows up beside the notch.** The rule "an app only counts as playing while it holds a keep-awake assertion" was too strict: browsers do not always hold one while a tab plays. Now browsers count by sound alone (they close their audio stream when a tab is paused), an app is only required to hold the assertion once it has been seen holding it while playing, and an unreadable answer from the system means "unknown", never "nobody plays". Settings has a button that copies a report of what the detection sees, to settle any doubt in one paste
