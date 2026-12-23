@@ -55,3 +55,26 @@ enum PrivacyPane {
         }
     }
 }
+
+
+/// A plain-text account of which permissions Notchly has, for Settings.
+enum PermissionReport {
+    static func text() -> String {
+        func word(_ status: Int32) -> String {
+            switch status {
+            case 0: return "allowed"
+            case -1743: return "REFUSED (remove Notchly from the list in System Settings, add it again)"
+            case -1744: return "not asked yet"
+            case -600: return "app is not running"
+            default: return "unknown (\(status))"
+            }
+        }
+        var lines = ["Accessibility (play, previous, next for other apps): "
+                     + (Accessibility.trusted ? "allowed" : "NOT allowed (if it looks switched on, remove Notchly from the list, add it again, then relaunch Notchly)")]
+        for (name, id) in [("Music", "com.apple.Music"), ("Spotify", "com.spotify.client"),
+                           ("Chrome", "com.google.Chrome"), ("Safari", "com.apple.Safari")] {
+            lines.append("Automation, \(name): " + word(Automation.status(id, ask: false)))
+        }
+        return lines.joined(separator: "\n")
+    }
+}

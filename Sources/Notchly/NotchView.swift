@@ -614,12 +614,14 @@ struct NotchRoot: View {
         // a second activity splits off as a small bubble.
         let kinds: [ActivityKind] = open ? [] : activeKinds(state: state, musicWings: musicWings)
         let compact = !kinds.isEmpty
-        let island = IslandShape(w: wProgress, t: hProgress, c: compact ? 1 : 0,
+        // Anticipation: as the pointer nears a closed notch, black wings reach out of it, growing with the glow.
+        let peek: CGFloat = (!open && !compact && state.hasNotch) ? state.glow : 0
+        let island = IslandShape(w: wProgress, t: hProgress, c: compact ? 1 : peek * 0.45,
                                  notchW: state.notch.width, notchH: state.notch.height,
                                  headW: state.notch.width + NotchTab.headExtra, bodyW: openWidth,
                                  height: openHeight, sag: 12, wing: Metrics.wing)
         // Closed on a notched Mac with nothing going on: draw NOTHING, the hardware notch is already black.
-        let visible: CGFloat = (open || compact) ? 1 : (state.hasNotch ? 0 : state.glow)
+        let visible: CGFloat = (open || compact) ? 1 : (state.hasNotch ? peek : state.glow)
         // Glass fades in as the island grows, so the compact wings and the first frames stay pure black.
         let glassAmount: Double = glass ? Double(min(1, max(0, hProgress * 1.25))) : 0
         let bevel: LinearGradient = glass

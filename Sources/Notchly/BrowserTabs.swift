@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Finds out which page in a browser is (probably) the one making sound, so the island can say "YouTube" or
 /// "SoundCloud" and show the page's title instead of just "Google Chrome".
@@ -30,15 +31,31 @@ enum BrowserTabs {
     struct Page {
         let title: String
         let site: String
+        let symbol: String
+        let rgb: (Double, Double, Double)
     }
 
-    /// The address of the page, to the name people know the site by. Longer hosts first.
-    private static let sites: [(host: String, name: String)] = [
-        ("music.youtube.com", "YouTube Music"), ("youtube.com", "YouTube"), ("youtu.be", "YouTube"),
-        ("soundcloud.com", "SoundCloud"), ("open.spotify.com", "Spotify"), ("music.apple.com", "Apple Music"),
-        ("deezer.com", "Deezer"), ("tidal.com", "Tidal"), ("bandcamp.com", "Bandcamp"), ("anghami.com", "Anghami"),
-        ("twitch.tv", "Twitch"), ("netflix.com", "Netflix"), ("primevideo.com", "Prime Video"), ("vimeo.com", "Vimeo"),
-        ("aparat.com", "Aparat"), ("radiojavan.com", "Radio Javan"), ("namava.ir", "Namava"), ("filimo.com", "Filimo")
+    /// The address of the page: the name people know the site by, a symbol and the site's colour (a badge is
+    /// drawn from them; no logos are copied and nothing is fetched from the internet). Longer hosts first.
+    private static let sites: [(host: String, name: String, symbol: String, rgb: (Double, Double, Double))] = [
+        ("music.youtube.com", "YouTube Music", "music.note", (0.93, 0.13, 0.13)),
+        ("youtube.com", "YouTube", "play.fill", (0.93, 0.13, 0.13)),
+        ("youtu.be", "YouTube", "play.fill", (0.93, 0.13, 0.13)),
+        ("soundcloud.com", "SoundCloud", "waveform", (1.00, 0.33, 0.00)),
+        ("open.spotify.com", "Spotify", "music.note", (0.11, 0.73, 0.33)),
+        ("music.apple.com", "Apple Music", "music.note", (0.98, 0.25, 0.35)),
+        ("deezer.com", "Deezer", "waveform", (0.55, 0.27, 0.95)),
+        ("tidal.com", "Tidal", "waveform", (0.20, 0.20, 0.23)),
+        ("bandcamp.com", "Bandcamp", "music.note", (0.38, 0.60, 0.70)),
+        ("anghami.com", "Anghami", "music.note", (0.55, 0.20, 0.85)),
+        ("twitch.tv", "Twitch", "tv", (0.57, 0.27, 1.00)),
+        ("netflix.com", "Netflix", "play.fill", (0.90, 0.04, 0.08)),
+        ("primevideo.com", "Prime Video", "play.fill", (0.00, 0.66, 0.94)),
+        ("vimeo.com", "Vimeo", "play.fill", (0.10, 0.70, 0.90)),
+        ("aparat.com", "Aparat", "play.fill", (0.93, 0.10, 0.35)),
+        ("radiojavan.com", "Radio Javan", "music.note", (0.85, 0.15, 0.20)),
+        ("namava.ir", "Namava", "play.fill", (0.97, 0.55, 0.10)),
+        ("filimo.com", "Filimo", "play.fill", (0.00, 0.70, 0.45))
     ]
 
     static func playingPage(in browser: Browser) async -> Page? {
@@ -64,7 +81,7 @@ enum BrowserTabs {
     private static func page(title: String, url: String) -> Page? {
         guard let host = URL(string: url)?.host?.lowercased() else { return nil }
         guard let site = sites.first(where: { host == $0.host || host.hasSuffix("." + $0.host) }) else { return nil }
-        return Page(title: clean(title), site: site.name)
+        return Page(title: clean(title), site: site.name, symbol: site.symbol, rgb: site.rgb)
     }
 
     /// "(3) Song - Artist - YouTube" becomes "Song - Artist".
@@ -121,5 +138,44 @@ enum BrowserTabs {
             return out
         end tell
         """
+    }
+}
+
+
+/// A rounded badge in a site's colour with a symbol, and the browser's own small icon in the corner.
+struct SiteBadge: View {
+    let symbol: String
+    let color: Color
+    let browser: NSImage?
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(LinearGradient(colors: [color, color.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+                Image(systemName: symbol)
+                    .font(.system(size: 54, weight: .bold))
+                    .foregroundStyle(Color.white)
+            }
+            .frame(width: 112, height: 112)
+            if let browser {
+                Image(nsImage: browser)
+                    .resizable()
+                    .frame(width: 46, height: 46)
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+            }
+        }
+        .frame(width: 128, height: 128)
+    }
+}
+
+@MainActor
+enum SiteBadgeRenderer {
+    static func image(symbol: String, rgb: (Double, Double, Double), browserIcon: NSImage?) -> NSImage? {
+        let renderer = ImageRenderer(content: SiteBadge(symbol: symbol,
+                                                        color: Color(red: rgb.0, green: rgb.1, blue: rgb.2),
+                                                        browser: browserIcon))
+        renderer.scale = 2
+        return renderer.nsImage
     }
 }

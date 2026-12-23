@@ -2,6 +2,13 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.8.4]
+
+- **The page's own badge.** When Chrome, Safari or another browser plays YouTube, SoundCloud, Spotify, Twitch, Netflix, Radio Javan and so on, the wings and the tile show a badge in that site's colour with a symbol (and the browser's small icon in the corner), and the edge light takes the site's colour. Needs the same "Show the page" permission. Nothing is fetched from the internet and no logos are copied
+- **Play, previous and next for other apps:** the media key now has a proper timestamp and a short press, like the real key. Settings → Permissions has a new button, "Check what is allowed right now", that says in words whether Accessibility and the Automation permissions are in effect (a permission that looks switched on but is stale after an update shows up there)
+- **The notch reaches out.** As the pointer nears a closed notch, black wings begin to grow out of it, more the closer you get, and the edge light traces them (the "Peek" setting controls it); then the island opens out of the same shape
+- `Docs/LIVING_NOTCH.md`: how the notch becomes smart (sense, mood, expression)
+
 ## [1.8.3]
 
 - **Fix: Safari showed up when nothing played in Safari, and held the slot while Chrome really played.** Safari's pages (like those of Mail, Notes and every other app with web content) play through WebKit's shared GPU process, which can keep a silent stream open. Sound alone is no longer enough for Safari: it must also keep the Mac awake while it plays, which a real video or song does. Chrome and the other Chromium browsers still count by sound alone

@@ -49,6 +49,7 @@ final class NowPlayingModel: ObservableObject {
     /// True when a browser is the source but Notchly may not yet read its tab titles (the tile offers a button).
     @Published private(set) var needsBrowserAccess = false
     private var detailTask: Task<Void, Never>?
+    private var badgeKey = ""
     @Published private(set) var isPlaying = false
     @Published private(set) var artwork: NSImage?
     @Published private(set) var accent: Color = DS.rose
@@ -187,6 +188,7 @@ final class NowPlayingModel: ObservableObject {
         updatePolling()
         onTrackChange?()
         needsBrowserAccess = false
+        badgeKey = ""
         startDetailLookup(bundleID: bundleID, appName: app.name)
     }
 
@@ -199,18 +201,31 @@ final class NowPlayingModel: ObservableObject {
             while !Task.isCancelled {
                 guard let self, self.track?.source == .system, self.track?.bundleID == bundleID else { return }
                 if let page = await BrowserTabs.playingPage(in: browser) {
-                    self.applySystemDetail(title: page.title, subtitle: "\(page.site) \u{00B7} \(appName)")
+                    var badge: NSImage?
+                    var tint: Color?
+                    let key = "\(page.site)|\(bundleID)"
+                    if key != self.badgeKey {                      // draw the badge once per site, not every few seconds
+                        self.badgeKey = key
+                        badge = SiteBadgeRenderer.image(symbol: page.symbol, rgb: page.rgb,
+                                                        browserIcon: AppCatalog.shared.entry(for: bundleID)?.icon)
+                        tint = Color(red: page.rgb.0, green: page.rgb.1, blue: page.rgb.2)
+                    }
+                    self.applySystemDetail(title: page.title, subtitle: "\(page.site) \u{00B7} \(appName)", badge: badge, tint: tint)
                 }
                 try? await Task.sleep(for: .seconds(6))
             }
         }
     }
 
-    private func applySystemDetail(title: String, subtitle: String) {
-        guard var t = track, t.source == .system, t.title != title || t.artist != subtitle else { return }
-        t.title = title
-        t.artist = subtitle
-        track = t
+    private func applySystemDetail(title: String, subtitle: String, badge: NSImage?, tint: Color?) {
+        guard var t = track, t.source == .system else { return }
+        if t.title != title || t.artist != subtitle {
+            t.title = title
+            t.artist = subtitle
+            track = t
+        }
+        if let badge { artwork = badge }
+        if let tint { accent = tint }
     }
 
     /// The "Show the page" button: asks macOS for permission to read this browser's tab titles.

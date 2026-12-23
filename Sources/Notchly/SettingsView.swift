@@ -23,6 +23,7 @@ struct SettingsView: View {
     @AppStorage("clipboardPaused") private var clipboardPaused = false
     @AppStorage("clipboardRetention") private var clipboardRetention = 0
     @State private var excludedApps = Array(ClipboardPrivacy.excluded()).sorted()
+    @State private var permissionText = ""
     @AppStorage("modules") private var modules = Defaults.modules
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -50,6 +51,10 @@ struct SettingsView: View {
                 Button("Allow control of Spotify") { Task { _ = await Automation.allowed("com.spotify.client", ask: true) } }
                 Button("Open Automation settings") { PrivacyPane.automation.open() }
                 Button("Allow Accessibility (play, next, previous for other apps)") { Accessibility.ask() }
+                Button("Check what is allowed right now") { permissionText = PermissionReport.text() }
+                if !permissionText.isEmpty {
+                    Text(permissionText).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 Button("Copy the audio detection report (play something in a browser first)") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(AudioWatcher.report(), forType: .string)

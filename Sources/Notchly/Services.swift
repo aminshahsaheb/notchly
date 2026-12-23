@@ -93,15 +93,19 @@ final class ClipboardStore: ObservableObject {
 enum MediaKey: Int32 {
     case playPause = 16, next = 17, previous = 18
 
+    /// A key press is a "down" and, a moment later, an "up", like the real key.
     static func send(_ key: MediaKey) {
-        for down in [true, false] {
-            let flags = NSEvent.ModifierFlags(rawValue: down ? 0xA00 : 0xB00)
-            let data1 = Int((key.rawValue << 16) | ((down ? 0xA : 0xB) << 8))
-            NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: flags,
-                               timestamp: 0, windowNumber: 0, context: nil,
-                               subtype: 8, data1: data1, data2: -1)?
-                .cgEvent?.post(tap: .cghidEventTap)
-        }
+        post(key, down: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { post(key, down: false) }
+    }
+
+    private static func post(_ key: MediaKey, down: Bool) {
+        let flags = NSEvent.ModifierFlags(rawValue: down ? 0xA00 : 0xB00)
+        let data1 = Int((key.rawValue << 16) | ((down ? 0xA : 0xB) << 8))
+        NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: flags,
+                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                           subtype: 8, data1: data1, data2: -1)?
+            .cgEvent?.post(tap: .cghidEventTap)
     }
 }
 
