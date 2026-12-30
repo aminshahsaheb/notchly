@@ -103,18 +103,22 @@ enum BrowserTabs {
     }
 
     /// One line per tab: title, a tab character, address. The first line is the active tab, marked ACTIVE.
+    /// The characters are made with `ASCII character` OUTSIDE the tell block: inside a browser's tell block the
+    /// word `tab` means the class "tab", not the tab character, and the script fails.
     private static func script(for browser: Browser) -> String {
         if browser.safari {
             return """
+            set tabChar to ASCII character 9
+            set lineEnd to ASCII character 10
             tell application "Safari"
                 set out to ""
                 try
-                    set out to "ACTIVE" & tab & (name of current tab of front window) & tab & (URL of current tab of front window) & linefeed
+                    set out to "ACTIVE" & tabChar & (name of current tab of front window) & tabChar & (URL of current tab of front window) & lineEnd
                 end try
                 repeat with w in windows
                     repeat with t in tabs of w
                         try
-                            set out to out & (name of t) & tab & (URL of t) & linefeed
+                            set out to out & (name of t) & tabChar & (URL of t) & lineEnd
                         end try
                     end repeat
                 end repeat
@@ -123,15 +127,17 @@ enum BrowserTabs {
             """
         }
         return """
+        set tabChar to ASCII character 9
+        set lineEnd to ASCII character 10
         tell application "\(browser.scriptName)"
             set out to ""
             try
-                set out to "ACTIVE" & tab & (title of active tab of front window) & tab & (URL of active tab of front window) & linefeed
+                set out to "ACTIVE" & tabChar & (title of active tab of front window) & tabChar & (URL of active tab of front window) & lineEnd
             end try
             repeat with w in windows
                 repeat with t in tabs of w
                     try
-                        set out to out & (title of t) & tab & (URL of t) & linefeed
+                        set out to out & (title of t) & tabChar & (URL of t) & lineEnd
                     end try
                 end repeat
             end repeat
@@ -139,8 +145,29 @@ enum BrowserTabs {
         end tell
         """
     }
-}
 
+    /// What the lookup does with each running browser, in plain words, for the Settings button.
+    static func diagnose() async -> String {
+        var lines: [String] = []
+        for browser in browsers.values.sorted(by: { $0.scriptName < $1.scriptName }) {
+            guard !NSRunningApplication.runningApplications(withBundleIdentifier: browser.bundleID).isEmpty else { continue }
+            let status = Automation.status(browser.bundleID, ask: false)
+            guard status == 0 else {
+                lines.append("\(browser.scriptName): Automation is not allowed (\(status))")
+                continue
+            }
+            let run = await NowPlayingModel.osascriptDetailed(script(for: browser))
+            let tabLines = run.output.split(separator: "\n").count
+            let found = await playingPage(in: browser)
+            var pageText = "no known media page found"
+            if let found { pageText = "\(found.site): \(found.title)" }
+            var line = "\(browser.scriptName): script status \(run.status), \(tabLines) lines read, \(pageText)"
+            if run.status != 0 { line += "  ERROR: " + String(run.error.prefix(200)) }
+            lines.append(line)
+        }
+        return lines.isEmpty ? "No supported browser is running." : lines.joined(separator: "\n")
+    }
+}
 
 /// A rounded badge in a site's colour with a symbol, and the browser's own small icon in the corner.
 struct SiteBadge: View {

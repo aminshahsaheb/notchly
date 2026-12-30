@@ -20,13 +20,17 @@ enum ActivityKind { case timer, charging, lowBattery, privacy, music }
 /// splits off as a small detached bubble (the Dynamic Island's "minimal" state).
 @MainActor
 func activeKinds(state: NotchState, musicWings: Bool) -> [ActivityKind] {
+    // By importance, most important first; only the first two are shown (the wing and the bubble).
+    // 1. a timer that just finished (it asks for you); 2. what you must know (camera or microphone in use, low
+    // battery); 3. what has just happened (the charger); 4. a running timer; 5. what is merely playing.
     var kinds: [ActivityKind] = []
     let t = TimerModel.shared
-    if t.isActive || t.phase == .finished { kinds.append(.timer) }
-    if state.lowBatteryFlash { kinds.append(.lowBattery) }
-    if state.chargingFlash { kinds.append(.charging) }
+    if t.phase == .finished { kinds.append(.timer) }
     let privacyOn = (UserDefaults.standard.object(forKey: "privacyDots") as? Bool) ?? Defaults.privacyDots
     if privacyOn && PrivacyModel.shared.active { kinds.append(.privacy) }
+    if state.lowBatteryFlash { kinds.append(.lowBattery) }
+    if state.chargingFlash { kinds.append(.charging) }
+    if t.isActive && t.phase != .finished { kinds.append(.timer) }
     if musicWings && NowPlayingModel.shared.isPlaying { kinds.append(.music) }
     return kinds
 }

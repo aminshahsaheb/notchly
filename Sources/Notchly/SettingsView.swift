@@ -24,6 +24,16 @@ struct SettingsView: View {
     @AppStorage("clipboardRetention") private var clipboardRetention = 0
     @State private var excludedApps = Array(ClipboardPrivacy.excluded()).sorted()
     @State private var permissionText = ""
+    @AppStorage("labGlow") private var labGlow = 0.14
+    @AppStorage("labEdge") private var labEdge = 0.42
+    @AppStorage("labLip") private var labLip = 0.55
+    @AppStorage("labHalo") private var labHalo = 0.20
+    @AppStorage("labShadow") private var labShadow = 0.35
+    @AppStorage("labTileFill") private var labTileFill = 0.08
+    @AppStorage("labTileBorder") private var labTileBorder = 0.24
+    @AppStorage("labSweep") private var labSweep = 0.16
+    @AppStorage("labOpenResponse") private var labOpenResponse = 0.38
+    @AppStorage("labOpenDamping") private var labOpenDamping = 0.76
     @AppStorage("modules") private var modules = Defaults.modules
     @ObservedObject private var updater = Updater.shared
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -52,6 +62,8 @@ struct SettingsView: View {
                 Button("Open Automation settings") { PrivacyPane.automation.open() }
                 Button("Allow Accessibility (play, next, previous for other apps)") { Accessibility.ask() }
                 Button("Check what is allowed right now") { permissionText = PermissionReport.text() }
+                Button("Test: which page is playing in my browser?") { Task { permissionText = await BrowserTabs.diagnose() } }
+                Button("Reset the Accessibility permission, then allow it again") { Accessibility.resetAndAsk() }
                 if !permissionText.isEmpty {
                     Text(permissionText).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
@@ -63,6 +75,7 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            designLab
             Section("Clipboard privacy") {
                 Toggle("Pause capturing", isOn: $clipboardPaused)
                 Picker("Forget items after", selection: $clipboardRetention) {
@@ -208,6 +221,50 @@ struct SettingsView: View {
     }
 
     private func appURL(_ id: String) -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) }
+
+    /// Every number that decides the look, live. "Copy my values" gives the numbers to make them the defaults.
+    private var designLab: some View {
+        Section("Design lab") {
+            labSlider("Edge glow", $labGlow, 0...0.5)
+            labSlider("Edge line", $labEdge, 0...1)
+            labSlider("Glass lip (white edge)", $labLip, 0...1)
+            labSlider("Halo under the island", $labHalo, 0...0.6)
+            labSlider("Island shadow", $labShadow, 0...0.8)
+            labSlider("Tile fill", $labTileFill, 0...0.25)
+            labSlider("Tile border", $labTileBorder, 0...0.6)
+            labSlider("Light sweep on opening", $labSweep, 0...0.4)
+            labSlider("Opening speed (lower is faster)", $labOpenResponse, 0.2...0.8)
+            labSlider("Opening bounce (lower bounces more)", $labOpenDamping, 0.5...1.0)
+            HStack {
+                Button("Copy my values") {
+                    let text = String(format: "glow %.2f, edge %.2f, lip %.2f, halo %.2f, shadow %.2f, tileFill %.2f, tileBorder %.2f, sweep %.2f, openResponse %.2f, openDamping %.2f",
+                                      labGlow, labEdge, labLip, labHalo, labShadow, labTileFill, labTileBorder, labSweep, labOpenResponse, labOpenDamping)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                Button("Reset to the defaults") {
+                    for key in ["labGlow", "labEdge", "labLip", "labHalo", "labShadow", "labTileFill", "labTileBorder",
+                                "labSweep", "labOpenResponse", "labOpenDamping"] {
+                        UserDefaults.standard.removeObject(forKey: key)
+                    }
+                }
+            }
+            Text("Open the island and move a slider: the look changes at once. When it feels right, press Copy my values and send me the numbers; I will make them the defaults.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func labSlider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(title)
+            Slider(value: value, in: range)
+            Text(String(format: "%.2f", value.wrappedValue))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 40, alignment: .trailing)
+        }
+    }
 
     private func appName(_ id: String) -> String {
         guard let u = appURL(id) else { return id }

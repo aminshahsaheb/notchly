@@ -2,6 +2,14 @@
 
 All notable changes to Notchly. Releases follow [Semantic Versioning](https://semver.org).
 
+## [1.8.5]
+
+- **Why the site badge never appeared:** inside a browser's AppleScript block the word `tab` means the class "tab", not the tab character, so the script that lists the tabs failed and Notchly never learned which page was playing. Fixed (the characters are now made outside the block). Settings has a button, "Test: which page is playing in my browser?", that says exactly what the lookup sees
+- **Accessibility:** a new button, "Reset the Accessibility permission, then allow it again", clears Notchly's entry and asks again. After an update an entry that looks switched on can be stale, and that is why play, previous and next for other apps did nothing
+- **Design lab** (Settings): ten sliders for the numbers that decide the look (edge glow, edge line, glass lip, halo, shadow, tile fill and border, the light sweep, how fast and how bouncy the island opens), live, with "Copy my values" and "Reset". The way to get the look exactly right without a new release for every guess
+- **Smarter order of activities:** a timer that just finished first, then what you must know (camera or microphone in use, low battery), then the charger, then a running timer, then music. Before, a camera in use could be hidden behind a timer
+- `Docs/MASTER_PLAN.md`: the plan reconciled with an outside review of the whole project
+
 ## [1.8.4]
 
 - **The page's own badge.** When Chrome, Safari or another browser plays YouTube, SoundCloud, Spotify, Twitch, Netflix, Radio Javan and so on, the wings and the tile show a badge in that site's colour with a symbol (and the browser's small icon in the corner), and the edge light takes the site's colour. Needs the same "Show the page" permission. Nothing is fetched from the internet and no logos are copied

@@ -43,6 +43,18 @@ enum Accessibility {
     static func ask() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary)
     }
+
+    /// After an update an entry that looks switched on in System Settings can be stale (macOS ties it to the app's
+    /// signature), and `trusted` stays false. Clearing Notchly's entry and asking again is the reliable cure:
+    /// switch it on in the list that opens, then quit and reopen Notchly.
+    static func resetAndAsk() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        process.arguments = ["reset", "Accessibility", Bundle.main.bundleIdentifier ?? "com.notchly.app"]
+        try? process.run()
+        process.waitUntilExit()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Accessibility.ask() }
+    }
 }
 
 enum PrivacyPane {

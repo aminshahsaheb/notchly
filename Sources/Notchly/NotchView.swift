@@ -54,6 +54,11 @@ enum DS {
 }
 
 /// Opening has a little overshoot (alive); closing is tighter (decisive). Reduce Motion gets plain fades.
+/// A number from the design lab (Settings), or its default.
+func labValue(_ key: String, _ fallback: Double) -> Double {
+    (UserDefaults.standard.object(forKey: key) as? Double) ?? fallback
+}
+
 enum Motion: String, CaseIterable, Identifiable {
     case smooth, snappy, bouncy
     var id: String { rawValue }
@@ -64,7 +69,7 @@ enum Motion: String, CaseIterable, Identifiable {
     func width(opening: Bool, reduced: Bool) -> Animation {
         if reduced { return opening ? .easeOut(duration: 0.2) : .easeIn(duration: 0.15) }
         switch (self, opening) {
-        case (.smooth, true): return .spring(response: 0.38, dampingFraction: 0.76)
+        case (.smooth, true): return .spring(response: labValue("labOpenResponse", 0.38), dampingFraction: labValue("labOpenDamping", 0.76))
         case (.smooth, false): return .spring(response: 0.36, dampingFraction: 0.92)
         case (.snappy, true): return .spring(response: 0.30, dampingFraction: 0.82)
         case (.snappy, false): return .spring(response: 0.26, dampingFraction: 0.95)
@@ -76,7 +81,7 @@ enum Motion: String, CaseIterable, Identifiable {
     func height(opening: Bool, reduced: Bool) -> Animation {
         if reduced { return opening ? .easeOut(duration: 0.2) : .easeIn(duration: 0.15) }
         switch (self, opening) {
-        case (.smooth, true): return .spring(response: 0.46, dampingFraction: 0.80).delay(0.03)
+        case (.smooth, true): return .spring(response: labValue("labOpenResponse", 0.38) + 0.08, dampingFraction: labValue("labOpenDamping", 0.76) + 0.04).delay(0.03)
         case (.smooth, false): return .spring(response: 0.34, dampingFraction: 0.92)
         case (.snappy, true): return .spring(response: 0.36, dampingFraction: 0.84).delay(0.03)
         case (.snappy, false): return .spring(response: 0.26, dampingFraction: 0.95)
@@ -206,6 +211,9 @@ struct IslandShape: Shape {
 /// thing on this screen; with a static gradient the GPU keeps it cached and only the opacity moves.
 struct RimLight: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("labGlow") private var labGlow = 0.14
+    @AppStorage("labEdge") private var labEdge = 0.42
+    @AppStorage("labLip") private var labLip = 0.55
     @EnvironmentObject var sheen: SheenModel
     let shape: IslandShape
     let drawn: CGFloat
@@ -236,13 +244,13 @@ struct RimLight: View {
                 shape.trim(from: 0, to: drawn)
                     .stroke(base, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .blur(radius: 8)
-                    .opacity(0.14)
+                    .opacity(labGlow)
                 shape.trim(from: 0, to: drawn)
                     .stroke(base, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                    .opacity(0.42)
+                    .opacity(labEdge)
                 // The glass lip: a crisp white edge, brightest at the top, like light catching the edge of a pane.
                 shape.trim(from: 0, to: drawn)
-                    .stroke(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.08)],
+                    .stroke(LinearGradient(colors: [Color.white.opacity(labLip), Color.white.opacity(0.08)],
                                            startPoint: .top, endPoint: .bottom),
                             style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
                 shape.trim(from: 0, to: drawn)
@@ -532,6 +540,8 @@ struct InkFade: View {
 /// Its radius is concentric with the island's (island 38 − inset 14 = 24).
 struct Tile: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage("labTileFill") private var tileFill = 0.08
+    @AppStorage("labTileBorder") private var tileBorder = 0.24
     var tint: Color?
     var radius: CGFloat = 24
 
@@ -541,12 +551,12 @@ struct Tile: ViewModifier {
         content
             .background {
                 ZStack {
-                    shape.fill(Color.white.opacity(high ? 0.12 : 0.08))
+                    shape.fill(Color.white.opacity(high ? 0.12 : tileFill))
                     if let tint { shape.fill(tint.opacity(high ? 0.12 : 0.14)) }
                 }
             }
             .overlay {
-                shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(high ? 0.50 : 0.24), Color.white.opacity(high ? 0.20 : 0.05)],
+                shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(high ? 0.50 : tileBorder), Color.white.opacity(high ? 0.20 : 0.05)],
                                                   startPoint: .top, endPoint: .bottom), lineWidth: high ? 1 : 0.75)
             }
     }
@@ -575,6 +585,8 @@ struct NotchRoot: View {
     @AppStorage("openHeight") private var storedHeight = Defaults.openHeight
     @AppStorage("motion") private var motionRaw = Defaults.motion
     @AppStorage("surface") private var surfaceRaw = Defaults.surface
+    @AppStorage("labShadow") private var labShadow = 0.35
+    @AppStorage("labHalo") private var labHalo = 0.20
     @AppStorage("musicWings") private var musicWings = Defaults.musicWings
     @AppStorage("modules") private var modules = Defaults.modules
     @AppStorage("smartRim") private var smartRim = Defaults.smartRim
@@ -705,8 +717,8 @@ struct NotchRoot: View {
             }
             .frame(width: openWidth, height: openHeight, alignment: .top)
             .clipShape(island)
-            .shadow(color: .black.opacity(open ? 0.35 : 0), radius: 16, y: 8)   // one shadow: each one is an offscreen blur
-            .shadow(color: (palette.count > 1 ? palette[1] : Color.white).opacity(open ? 0.20 : 0), radius: 34, y: 18)   // a halo in the activity's colour
+            .shadow(color: .black.opacity(open ? labShadow : 0), radius: 16, y: 8)   // one shadow: each one is an offscreen blur
+            .shadow(color: (palette.count > 1 ? palette[1] : Color.white).opacity(open ? labHalo : 0), radius: 34, y: 18)   // a halo in the activity's colour
             .opacity(visible)
 
             if open || state.glow > 0 {
@@ -1448,13 +1460,14 @@ struct ClipboardSurface: View {
 /// It plays once per opening and costs nothing afterwards; with Reduce Motion it does not play.
 struct OpenSweep: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("labSweep") private var labSweep = 0.16
     let width: CGFloat
     @State private var go = false
 
     var body: some View {
         if !reduceMotion {
             Rectangle()
-                .fill(LinearGradient(colors: [Color.white.opacity(0), Color.white.opacity(0.16), Color.white.opacity(0)],
+                .fill(LinearGradient(colors: [Color.white.opacity(0), Color.white.opacity(labSweep), Color.white.opacity(0)],
                                      startPoint: .leading, endPoint: .trailing))
                 .frame(width: 150, height: 420)
                 .rotationEffect(.degrees(20))
